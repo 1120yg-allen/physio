@@ -21,6 +21,7 @@ import { viewOverview, viewPrint } from './record';
 import { encounterLineCard, patientLineCard, viewLibrary } from './linecard';
 import { httpTransport, runSync, type SyncOutcome } from './sync';
 import { viewConflicts, viewToday } from './today';
+import { consentCard, patientReceiptCard, viewReceipt, viewReceiptForm, viewStats } from './billing';
 
 const TRACK_LABEL: Record<Track, string> = { self_pay: '自費', ltc: '長照', both: '自費+長照' };
 const ETRACK_LABEL: Record<EncounterTrack, string> = { self_pay: '自費', ltc: '長照' };
@@ -174,6 +175,9 @@ async function render(): Promise<void> {
     if (parts.length === 0) return await viewToday(viewCtx, repo, timingSummary());
     if (parts[0] === 'patients') return await viewPatientList();
     if (parts[0] === 'conflicts') return await viewConflicts(viewCtx, repo);
+    if (parts[0] === 'stats') return await viewStats(viewCtx, parts[1] && /^\d{4}-\d{2}$/.test(parts[1]) ? parts[1] : null);
+    if (parts[0] === 'receipt' && parts[1] === 'new' && parts[2]) return await viewReceiptForm(viewCtx, parts[2], parts[3] ?? null);
+    if (parts[0] === 'receipt' && parts[1]) return await viewReceipt(viewCtx, parts[1]);
     if (parts[0] === 'import') return await viewImport(viewCtx);
     if (parts[0] === 'ltc') {
       if (parts[1] === 'settings') return await ltc.viewLtcSettings(parts[2] ?? null);
@@ -237,7 +241,7 @@ async function viewPatientList(query = '', includeArchived = false): Promise<voi
         ),
       ),
     ),
-    h('p', { className: 'muted' }, h('a', { href: '#/import', onclick: () => resetImport() }, '匯入既有資料(Excel/CSV)'), ' · ', h('a', { href: '#/backup' }, '備份與還原'), `(${lastBackupLabel()})`, await logoutLink()),
+    h('p', { className: 'muted' }, h('a', { href: '#/import', onclick: () => resetImport() }, '匯入既有資料(Excel/CSV)'), ' · ', h('a', { href: '#/backup' }, '備份與還原'), `(${lastBackupLabel()})`, ' · ', h('a', { href: '#/stats' }, '統計'), await logoutLink()),
   ]);
   await refreshStatus();
 }
@@ -456,6 +460,8 @@ async function viewPatient(id: string): Promise<void> {
     ),
     p.track === 'self_pay' ? null : h('div', { className: 'card' }, h('h2', null, '長照'), h('p', { className: 'muted' }, '照顧計畫、分配額度、暫停區間與中途結案(FA400)在長照設定。'), h('a', { className: 'btn', href: `#/ltc/settings/${p.id}` }, '長照設定')),
     await patientLineCard(viewCtx, p),
+    p.track === 'ltc' && (await svc.listReceipts(p.id)).length === 0 ? null : await patientReceiptCard(viewCtx, p),
+    await consentCard(viewCtx, p),
     h('div', { className: 'card' },
       h('h2', null, '治療目標'),
       goalLines.length === 0 ? h('p', { className: 'muted' }, '尚未設定目標。') : null,
@@ -600,9 +606,15 @@ async function viewEncounter(id: string): Promise<void> {
 
   // ── 已簽章:唯讀 ──
   if (locked) {
+    // 自費服務:開立收據(已開過則顯示編號)
+    const issued = e.track === 'self_pay' ? (await svc.listReceipts(p.id)).find((r) => r.encounter_id === e.id && r.status === 'issued') : undefined;
+    const receiptLink = e.track !== 'self_pay' ? null : issued
+      ? h('a', { className: 'btn', href: `#/receipt/${issued.id}` }, `收據 ${issued.number}`)
+      : h('a', { className: 'btn', href: `#/receipt/new/${p.id}/${e.id}` }, '開立收據');
     const body: (Node | null)[] = [
       precautionsBox(p, true),
-      h('div', { className: 'card' }, statusRow, h('p', { className: 'muted' }, `已於 ${e.signed_at} 簽章鎖定,不可直接修改。如需更正請建立新版本,原版本會完整保留。`), msg, reviseBtn),
+      h('div', { className: 'card' }, statusRow, h('p', { className: 'muted' }, `已於 ${e.signed_at} 簽章鎖定,不可直接修改。如需更正請建立新版本,原版本會完整保留。`), msg,
+        h('div', { className: 'row' }, reviseBtn, receiptLink)),
       metaCard,
       e.track === 'self_pay' ? soapReadonly(await svc.getSoapContent(e.id), tests, exercises) : await ltcLockedCard(viewCtx, p, e, e.id === latest.id),
       await encounterLineCard(viewCtx, p, e),

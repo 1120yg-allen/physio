@@ -185,3 +185,16 @@ input[type=date] { min-width: 0; max-width: 100%; }
 /* 導覽列:5 個分頁在手機上不斷行 */
 nav.tabs { gap: 6px; }
 nav.tabs a { white-space: nowrap; padding: 10px 4px; font-size: 17px; }
+
+/* 收據與統計 */
+.recline { margin-bottom: 8px; }
+.receipt .rc-head { text-align: center; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.receipt .rc-head h2 { margin: 0; }
+.receipt .rc-title { text-align: center; letter-spacing: .3em; margin: 12px 0; }
+.receipt .tbl { margin: 8px 0; }
+.receipt .rc-sign { margin-top: 28px; }
+.receipt.voided { background: repeating-linear-gradient(-45deg, #fff, #fff 18px, #fdf1f0 18px, #fdf1f0 36px); }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.tile { background: #f1f6f8; border-radius: 12px; padding: 10px 12px; }
+.tile-v { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media print { .receipt { border: 0; } }

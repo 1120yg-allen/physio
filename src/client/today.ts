@@ -130,7 +130,8 @@ export async function viewToday(ctx: ViewCtx, repo: IdbRepo, timing: string | nu
       ...draftRows),
     h('div', { className: 'row' },
       h('a', { className: 'btn primary grow', href: '#/patient/new' }, '＋ 新增個案'),
-      h('a', { className: 'btn grow', href: '#/patients' }, '找個案')),
+      h('a', { className: 'btn grow', href: '#/patients' }, '找個案'),
+      h('a', { className: 'btn grow', href: '#/stats' }, '統計')),
     timing ? h('p', { className: 'muted' }, timing) : null,
   ]);
   await ctx.refreshStatus();

@@ -9,9 +9,10 @@ import { addDays, appointmentsOn, dateOf, makeIso, timeOf } from './schedule';
 import { trendFor } from './trend';
 import { blockedIds, canCorrect, canTransition, ltcMissingFields, nextMonth, monthOf, precheck, type LtcContext, type LtcItem, type PrecheckIssue } from './ltc';
 import type { TableRows } from './schema';
-import type { Appointment, Encounter, EncounterTrack, Exercise, Favorite, Goal, LineMessage, LineMessageKind, LtcRecord, Location, Patient, SoapNote, TestDef } from './schema';
+import type { Appointment, Consent, ConsentKind, ConsentMethod, Encounter, EncounterTrack, Exercise, PayMethod, Receipt, ReceiptKind, Favorite, Goal, LineMessage, LineMessageKind, LtcRecord, Location, Patient, SoapNote, TestDef } from './schema';
 import { emptySoap, parseSoap, pickPreviousEncounter, prefillFromPrevious, serializeSoap, soapMissing, type SoapContent } from './soap';
 import { nowTaipei, todayTaipei, toTaipeiIso } from './time';
+import { monthStats, stampTaxFor, type MonthStats } from './stats';
 import { DomainError } from './validate';
 
 export interface ServiceDeps {
@@ -508,6 +509,95 @@ export class DataService {
   /** 與某服務連結的行程(供通知關聯) */
   async appointmentForEncounter(encounterId: string): Promise<Appointment | null> {
     return (await this.repo.list('appointments')).find((a) => a.encounter_id === encounterId) ?? null;
+  }
+
+  // ───────────── 自費收據(規格外新增;只限自費軌,C3) ─────────────
+
+  /** 下一個收據編號:該年度最大流水號 + 1(例:2026-0007) */
+  async nextReceiptNumber(year: string): Promise<string> {
+    const max = (await this.repo.list('receipts'))
+      .filter((r) => r.kind === 'receipt' && r.number.startsWith(`${year}-`))
+      .reduce((m, r) => Math.max(m, Number(r.number.slice(5)) || 0), 0);
+    return `${year}-${String(max + 1).padStart(4, '0')}`;
+  }
+
+  async createReceipt(input: {
+    patient_id: string; encounter_id?: string | null; kind: ReceiptKind; issued_on: string;
+    lines: { desc: string; amount: number }[]; method: PayMethod; payer_name?: string | null; note?: string | null;
+    /** 發票登記:發票號碼;收據:省略則自動編號 */
+    number?: string; stamp_tax?: number;
+  }): Promise<Receipt> {
+    const lines = input.lines.map((l) => ({ desc: l.desc.trim(), amount: l.amount })).filter((l) => l.desc !== '' || l.amount !== 0);
+    const amount = lines.reduce((a, l) => a + l.amount, 0);
+    const number = input.kind === 'receipt' ? (input.number?.trim() || (await this.nextReceiptNumber(input.issued_on.slice(0, 4)))) : (input.number ?? '').trim().toUpperCase().replace('-', '');
+    if (input.kind === 'invoice' && !number) throw new DomainError('required', '請填寫發票號碼');
+    const t = this.now();
+    const row: Receipt = {
+      id: this.newId(), patient_id: input.patient_id, encounter_id: input.encounter_id ?? null, kind: input.kind, number,
+      issued_on: input.issued_on, items: { lines }, amount, stamp_tax: input.stamp_tax ?? stampTaxFor(input.kind, amount),
+      method: input.method, payer_name: input.payer_name?.trim() || null, note: input.note?.trim() || null,
+      status: 'issued', void_reason: null, voided_at: null, created_at: t, updated_at: t,
+    };
+    await acceptRowOrThrow(this.repo, 'receipts', row);
+    return row;
+  }
+
+  /** 作廢收據:原紀錄保留,只標記作廢原因與時間 */
+  async voidReceipt(id: string, reason: string): Promise<Receipt> {
+    const cur = await this.repo.get('receipts', id);
+    if (!cur) throw new DomainError('not_found', '找不到收據');
+    if (!reason.trim()) throw new DomainError('required', '請填寫作廢原因');
+    const t = this.laterThan(cur.updated_at);
+    const row: Receipt = { ...cur, status: 'voided', void_reason: reason.trim(), voided_at: t, updated_at: t };
+    await acceptRowOrThrow(this.repo, 'receipts', row);
+    return row;
+  }
+
+  getReceipt(id: string): Promise<Receipt | null> {
+    return this.repo.get('receipts', id);
+  }
+
+  /** 收據清單(新→舊);可限定個案 */
+  async listReceipts(patientId: string | null = null): Promise<Receipt[]> {
+    return (await this.repo.list('receipts'))
+      .filter((r) => patientId === null || r.patient_id === patientId)
+      .sort((a, b) => (b.issued_on + b.created_at).localeCompare(a.issued_on + a.created_at));
+  }
+
+  // ───────────── 個案同意紀錄(規格外新增) ─────────────
+
+  async createConsent(input: { patient_id: string; kind: ConsentKind; signer_name: string; signer_relation: string; signed_on: string; method: ConsentMethod; note?: string | null }): Promise<Consent> {
+    if (!input.signer_name.trim() || !input.signer_relation.trim()) throw new DomainError('required', '請填寫同意人與關係');
+    const t = this.now();
+    const row: Consent = {
+      id: this.newId(), patient_id: input.patient_id, kind: input.kind, signer_name: input.signer_name.trim(), signer_relation: input.signer_relation.trim(),
+      signed_on: input.signed_on, method: input.method, note: input.note?.trim() || null, revoked_on: null, created_at: t, updated_at: t,
+    };
+    await acceptRowOrThrow(this.repo, 'consents', row);
+    return row;
+  }
+
+  async revokeConsent(id: string, revokedOn: string): Promise<Consent> {
+    const cur = await this.repo.get('consents', id);
+    if (!cur) throw new DomainError('not_found', '找不到同意紀錄');
+    const row: Consent = { ...cur, revoked_on: revokedOn, updated_at: this.laterThan(cur.updated_at) };
+    await acceptRowOrThrow(this.repo, 'consents', row);
+    return row;
+  }
+
+  async listConsents(patientId: string): Promise<Consent[]> {
+    return (await this.repo.list('consents')).filter((c) => c.patient_id === patientId).sort((a, b) => b.signed_on.localeCompare(a.signed_on));
+  }
+
+  /** 某類同意目前是否有效(有紀錄且未撤回) */
+  async hasConsent(patientId: string, kind: ConsentKind): Promise<boolean> {
+    return (await this.listConsents(patientId)).some((c) => c.kind === kind && c.revoked_on === null);
+  }
+
+  // ───────────── 營運統計 ─────────────
+
+  async statistics(months: string[]): Promise<MonthStats[]> {
+    return monthStats(months, await this.repo.list('encounters'), await this.repo.list('patients'), await this.repo.list('receipts'));
   }
 
   /** 新增自訂動作(治療師自建,與內建動作同樣可用於介入與居家運動處方) */

@@ -262,6 +262,61 @@ export interface LtcSuspension {
   updated_at: string;
 }
 
+export type ReceiptKind = 'receipt' | 'invoice';
+export type PayMethod = 'cash' | 'transfer' | 'other';
+export type ReceiptStatus = 'issued' | 'voided';
+
+/**
+ * 自費收費紀錄(規格外新增,使用者同意)。只限自費軌(C3:不得混入長照申報資料流)。
+ * kind=receipt:治療收據(本系統編號、可列印);kind=invoice:運動課程等開立發票的登記(發票由你的發票系統開立,這裡只記號碼)。
+ * 開立後內容不可修改,只能作廢(保留原紀錄與作廢原因),與病歷「不可刪除、留下軌跡」一致。含個資,不寫 log。
+ */
+export interface Receipt {
+  id: string;
+  patient_id: string;
+  /** 對應的自費服務紀錄(可不連結,例如預收課程費) */
+  encounter_id: string | null;
+  kind: ReceiptKind;
+  /** 收據編號(本系統依年度流水號產生,例:2026-0001);發票登記則為空字串以外的發票號碼 */
+  number: string;
+  issued_on: string;
+  /** 收費明細 { lines: [{ desc, amount }] },金額為整數新台幣 */
+  items: { lines: { desc: string; amount: number }[] };
+  amount: number;
+  /** 印花稅(元);系統依千分之四試算,可改,是否適用請自行確認 */
+  stamp_tax: number;
+  method: PayMethod;
+  payer_name: string | null;
+  note: string | null;
+  status: ReceiptStatus;
+  void_reason: string | null;
+  voided_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ConsentKind = 'privacy' | 'line' | 'gcal' | 'photo' | 'other';
+export type ConsentMethod = 'paper' | 'verbal' | 'line' | 'other';
+
+/**
+ * 個案同意紀錄(規格外新增,使用者同意):記錄「誰、何時、以什麼方式、同意了什麼」。
+ * 只記錄,不存掃描檔;紙本同意書請自行保存。撤回時填撤回日,原紀錄保留。
+ */
+export interface Consent {
+  id: string;
+  patient_id: string;
+  kind: ConsentKind;
+  signer_name: string;
+  /** 本人、配偶、子女、法定代理人… */
+  signer_relation: string;
+  signed_on: string;
+  method: ConsentMethod;
+  note: string | null;
+  revoked_on: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TableRows {
   patients: Patient;
   encounters: Encounter;
@@ -278,6 +333,8 @@ export interface TableRows {
   ltc_plans: LtcPlan;
   ltc_quotas: LtcQuota;
   ltc_suspensions: LtcSuspension;
+  receipts: Receipt;
+  consents: Consent;
 }
 
 export type TableName = keyof TableRows;
@@ -518,6 +575,44 @@ export const TABLES: readonly TableDef[] = [
       { name: 'kind', type: 'text', required: true, enum: ['test', 'exercise'] },
       { name: 'ref_id', type: 'text', required: true },
       { name: 'sort_order', type: 'integer', required: true },
+      ...ts,
+    ],
+  },
+  {
+    name: 'receipts',
+    indexes: ['patient_id'],
+    columns: [
+      { name: 'id', type: 'text', required: true },
+      { name: 'patient_id', type: 'text', required: true },
+      { name: 'encounter_id', type: 'text' },
+      { name: 'kind', type: 'text', required: true, enum: ['receipt', 'invoice'] },
+      { name: 'number', type: 'text', required: true },
+      { name: 'issued_on', type: 'text', required: true },
+      { name: 'items', type: 'json', required: true },
+      { name: 'amount', type: 'integer', required: true, min: 0 },
+      { name: 'stamp_tax', type: 'integer', required: true, min: 0 },
+      { name: 'method', type: 'text', required: true, enum: ['cash', 'transfer', 'other'] },
+      { name: 'payer_name', type: 'text' },
+      { name: 'note', type: 'text' },
+      { name: 'status', type: 'text', required: true, enum: ['issued', 'voided'] },
+      { name: 'void_reason', type: 'text' },
+      { name: 'voided_at', type: 'text' },
+      ...ts,
+    ],
+  },
+  {
+    name: 'consents',
+    indexes: ['patient_id'],
+    columns: [
+      { name: 'id', type: 'text', required: true },
+      { name: 'patient_id', type: 'text', required: true },
+      { name: 'kind', type: 'text', required: true, enum: ['privacy', 'line', 'gcal', 'photo', 'other'] },
+      { name: 'signer_name', type: 'text', required: true },
+      { name: 'signer_relation', type: 'text', required: true },
+      { name: 'signed_on', type: 'text', required: true },
+      { name: 'method', type: 'text', required: true, enum: ['paper', 'verbal', 'line', 'other'] },
+      { name: 'note', type: 'text' },
+      { name: 'revoked_on', type: 'text' },
       ...ts,
     ],
   },

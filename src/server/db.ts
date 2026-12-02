@@ -168,6 +168,24 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE TRIGGER IF NOT EXISTS trg_sign_witness_no_delete BEFORE DELETE ON sign_witness BEGIN SELECT RAISE(ABORT, '見證紀錄不可刪除'); END`,
     ],
   },
+  {
+    version: 8,
+    name: '自費收據(receipts)與個案同意紀錄(consents):不可刪除;收據開立後只能作廢',
+    sql: [
+      createTableSql('receipts'),
+      createTableSql('consents'),
+      'CREATE INDEX IF NOT EXISTS idx_receipts_patient_id ON receipts(patient_id)',
+      'CREATE INDEX IF NOT EXISTS idx_consents_patient_id ON consents(patient_id)',
+      // 收據編號不可重複(僅限本系統收據;發票登記用發票號碼)
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_kind_number ON receipts(kind, number)',
+      ...(['receipts', 'consents'] as const).map((t) => `CREATE TRIGGER IF NOT EXISTS trg_${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT, '此資料依法保存,不可刪除'); END`),
+      // 第二道防線:已作廢的收據完全不可改;開立中的收據只能改為作廢(作廢原因、作廢時間、updated_at 之外的欄位不可變)
+      `CREATE TRIGGER IF NOT EXISTS trg_receipts_locked BEFORE UPDATE ON receipts
+         WHEN OLD.status = 'voided'
+              OR (${tableDef('receipts').columns.filter((c) => !['status', 'void_reason', 'voided_at', 'updated_at'].includes(c.name)).map((c) => `OLD.${c.name} IS NOT NEW.${c.name}`).join(' OR ')})
+         BEGIN SELECT RAISE(ABORT, '收據開立後不可修改,只能作廢'); END`,
+    ],
+  },
 ];
 
 function toSql(c: ColumnDef, v: unknown): SQLInputValue {

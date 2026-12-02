@@ -1,7 +1,7 @@
 // 資料寫入的業務規則。server 收到同步資料、client 本機寫入都經過 acceptRow,
 // 因此「簽章後鎖定」「版本不分叉」在兩端皆被強制(CLAUDE.md C2、C3)。
 import type { Repo } from './repo';
-import type { Appointment, Encounter, LineMessage, LtcRecord, Patient, SoapNote, TableName, TableRows } from './schema';
+import type { Appointment, Consent, Encounter, LineMessage, LtcRecord, Patient, Receipt, SoapNote, TableName, TableRows } from './schema';
 import { canCorrect, canTransition } from './ltc';
 import { compareIso } from './time';
 import { DomainError, normalizeRow, rowsEqual, validateShape } from './validate';
@@ -78,6 +78,10 @@ async function checkTable<T extends TableName>(
       return checkLineMessage(repo, row as LineMessage, existing as LineMessage | null);
     case 'appointments':
       return checkAppointment(repo, row as Appointment, existing as Appointment | null);
+    case 'receipts':
+      return checkReceipt(repo, row as Receipt, existing as Receipt | null);
+    case 'consents':
+      return checkConsent(repo, row as Consent, existing as Consent | null);
     case 'goals': {
       const g = row as TableRows['goals'];
       if (!(await repo.get('patients', g.patient_id))) throw new Rejection('orphan', '目標所屬個案不存在');
@@ -142,6 +146,55 @@ async function checkLtcSupport(
     date('fa400_done_at', true);
   }
   checkLww(row as { updated_at: string; created_at: string }, existing);
+}
+
+/** 收據內容欄位(開立後不可再變) */
+const RECEIPT_CONTENT: readonly (keyof Receipt)[] = ['patient_id', 'encounter_id', 'kind', 'number', 'issued_on', 'items', 'amount', 'stamp_tax', 'method', 'payer_name', 'note', 'created_at'];
+
+/**
+ * 自費收據:只限自費軌(C3)、明細加總須等於總額、編號不重複;開立後只能作廢,作廢後完全鎖定。
+ */
+async function checkReceipt(repo: Repo, row: Receipt, existing: Receipt | null): Promise<void> {
+  if (!(await repo.get('patients', row.patient_id))) throw new Rejection('orphan', '收據所屬個案不存在');
+  if (row.encounter_id !== null) {
+    const enc = await repo.get('encounters', row.encounter_id);
+    if (!enc) throw new Rejection('orphan', '收據連結的服務紀錄不存在');
+    if (enc.patient_id !== row.patient_id) throw new Rejection('conflict', '收據與服務紀錄的個案不一致');
+    if (enc.track !== 'self_pay') throw new Rejection('conflict', '長照服務不可開立自費收據(自費與長照分軌)');
+  }
+  if (!DATE_RE.test(row.issued_on)) throw new Rejection('invalid', '開立日期格式須為 YYYY-MM-DD');
+  if (row.kind === 'receipt' && !/^\d{4}-\d{4,}$/.test(row.number)) throw new Rejection('invalid', '收據編號格式須為「年度-流水號」,例:2026-0001');
+  if (row.kind === 'invoice' && !/^[A-Z]{2}-?\d{8}$/.test(row.number)) throw new Rejection('invalid', '發票號碼格式須為 2 個英文字母 + 8 位數字,例:AB12345678');
+  const lines = Array.isArray(row.items.lines) ? row.items.lines : null;
+  if (!lines || lines.length === 0) throw new Rejection('invalid', '收據至少要有一個收費項目');
+  for (const l of lines) {
+    if (typeof l.desc !== 'string' || l.desc.trim() === '') throw new Rejection('invalid', '收費項目名稱不可空白');
+    if (!Number.isInteger(l.amount) || l.amount < 0) throw new Rejection('invalid', '金額須為 0 以上的整數(新台幣元)');
+  }
+  if (lines.reduce((a, l) => a + l.amount, 0) !== row.amount) throw new Rejection('invalid', '收費明細加總與總額不符');
+  if (row.stamp_tax > row.amount) throw new Rejection('invalid', '印花稅不可大於總額');
+  if (row.status === 'voided' ? !row.void_reason || !row.voided_at : row.void_reason !== null || row.voided_at !== null) {
+    throw new Rejection('invalid', '作廢須填寫原因與時間;未作廢的收據不可有作廢資料');
+  }
+  const dup = (await repo.list('receipts')).find((r) => r.id !== row.id && r.kind === row.kind && r.number === row.number);
+  if (dup) throw new Rejection('conflict', `編號 ${row.number} 已被使用`);
+  if (existing) {
+    checkLww(row, existing);
+    if (existing.status === 'voided') throw new Rejection('locked', '收據已作廢,不可修改');
+    if (RECEIPT_CONTENT.some((k) => JSON.stringify(row[k]) !== JSON.stringify(existing[k]))) throw new Rejection('locked', '收據開立後不可修改,只能作廢');
+  }
+}
+
+/** 同意紀錄:個案存在、日期格式;撤回後不可改回有效(要重新同意請新增一筆) */
+async function checkConsent(repo: Repo, row: Consent, existing: Consent | null): Promise<void> {
+  if (!(await repo.get('patients', row.patient_id))) throw new Rejection('orphan', '同意紀錄所屬個案不存在');
+  if (row.signer_name.trim() === '' || row.signer_relation.trim() === '') throw new Rejection('invalid', '請填寫同意人與關係');
+  if (!DATE_RE.test(row.signed_on)) throw new Rejection('invalid', '同意日期格式須為 YYYY-MM-DD');
+  if (row.revoked_on !== null && (!DATE_RE.test(row.revoked_on) || row.revoked_on < row.signed_on)) throw new Rejection('invalid', '撤回日期格式錯誤或早於同意日期');
+  if (existing) {
+    checkLww(row, existing);
+    if (existing.revoked_on !== null && row.revoked_on === null) throw new Rejection('locked', '已撤回的同意不可改回有效,請新增一筆同意紀錄');
+  }
 }
 
 async function checkLineMessage(repo: Repo, row: LineMessage, existing: LineMessage | null): Promise<void> {
