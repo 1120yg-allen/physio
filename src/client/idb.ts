@@ -12,6 +12,8 @@ export interface OutboxItem {
   queued_at: number;
   /** 被 server 拒絕且無法自動對齊時的原因;保留於本機供人工處理,不會被丟棄 */
   rejected?: string;
+  /** 被拒絕當下伺服器上的版本(供「改用伺服器版本」;伺服器沒有此筆時為 null) */
+  server_row?: AnyRow | null;
 }
 
 function reqToPromise<T>(r: IDBRequest<T>): Promise<T> {
@@ -105,12 +107,31 @@ export class IdbRepo implements Repo {
     await txDone(tx);
   }
 
-  async markRejected(key: string, reason: string): Promise<void> {
+  async markRejected(key: string, reason: string, serverRow: AnyRow | null = null): Promise<void> {
     const tx = this.db.transaction('outbox', 'readwrite');
     const store = tx.objectStore('outbox');
     const cur = (await reqToPromise(store.get(key))) as OutboxItem | undefined;
-    if (cur) store.put({ ...cur, rejected: reason });
+    if (cur) store.put({ ...cur, rejected: reason, server_row: serverRow });
     await txDone(tx);
+  }
+
+  /** 衝突處理:清除「被拒絕」標記,下次同步再送一次(本機資料不變) */
+  async retryRejected(key: string): Promise<void> {
+    const tx = this.db.transaction('outbox', 'readwrite');
+    const store = tx.objectStore('outbox');
+    const cur = (await reqToPromise(store.get(key))) as OutboxItem | undefined;
+    if (cur) {
+      const { rejected: _r, server_row: _s, ...rest } = cur;
+      store.put({ ...rest, queued_at: Date.now() });
+    }
+    await txDone(tx);
+  }
+
+  /** 衝突處理:放棄本機這筆修改,改用被拒絕當下的伺服器版本 */
+  async acceptServerVersion(item: OutboxItem): Promise<void> {
+    if (!item.server_row) throw new Error('伺服器上沒有這筆資料,無法改用伺服器版本');
+    await this.putSynced(item.table, item.server_row as never);
+    await this.clearOutbox(item.key);
   }
 
   async getCursor(): Promise<number> {

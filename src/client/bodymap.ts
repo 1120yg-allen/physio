@@ -106,6 +106,8 @@ function figure(shapes: Shape[], front: boolean, selected: Set<string>, onToggle
 export function bodyMap(selected: string[], onChange: (sites: string[]) => void, readOnly = false): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'bodymap-wrap';
+  // 手機直式只顯示一面(放大),以「正面/背面」切換;平板以上兩面並排
+  let side: 'front' | 'back' = 'front';
   const draw = (): void => {
     const set = new Set(selected);
     const toggle = (id: string): void => {
@@ -116,8 +118,22 @@ export function bodyMap(selected: string[], onChange: (sites: string[]) => void,
       draw();
     };
     const figs = document.createElement('div');
-    figs.className = 'bodymap-figs';
-    figs.append(figure(FRONT, true, set, toggle, readOnly), figure(BACK, false, set, toggle, readOnly));
+    figs.className = `bodymap-figs show-${side}`;
+    const front = figure(FRONT, true, set, toggle, readOnly);
+    const back = figure(BACK, false, set, toggle, readOnly);
+    front.classList.add('bm-front');
+    back.classList.add('bm-back');
+    figs.append(front, back);
+    const sideSeg = document.createElement('div');
+    sideSeg.className = 'seg bm-side';
+    for (const [k, label] of [['front', '正面'], ['back', '背面']] as const) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      if (side === k) b.className = 'on';
+      b.addEventListener('click', () => { side = k; draw(); });
+      sideSeg.append(b);
+    }
     const chips = document.createElement('div');
     chips.className = 'chips';
     for (const id of selected) {
@@ -135,7 +151,7 @@ export function bodyMap(selected: string[], onChange: (sites: string[]) => void,
       p.textContent = readOnly ? '未標記部位' : '點選人形圖標記疼痛/治療部位';
       chips.append(p);
     }
-    wrap.replaceChildren(figs, chips);
+    wrap.replaceChildren(sideSeg, figs, chips);
   };
   draw();
   return wrap;

@@ -510,6 +510,49 @@ export class DataService {
     return (await this.repo.list('appointments')).find((a) => a.encounter_id === encounterId) ?? null;
   }
 
+  /** 新增自訂動作(治療師自建,與內建動作同樣可用於介入與居家運動處方) */
+  async createExercise(input: { name: string; category: Exercise['category']; sets?: number | null; reps?: number | null; duration?: string | null; video_ref?: string | null }): Promise<Exercise> {
+    const name = input.name.trim();
+    if (!name) throw new DomainError('required', '請填寫動作名稱');
+    if ((await this.repo.list('exercises')).some((x) => x.name === name)) throw new DomainError('duplicate', `動作庫已有「${name}」`);
+    const t = this.now();
+    const row: Exercise = {
+      id: this.newId(), name, category: input.category, region: null, video_ref: input.video_ref?.trim() || null,
+      default_dose: { sets: input.sets ?? null, reps: input.reps ?? null, resistance: null, duration: input.duration?.trim() || null },
+      created_at: t, updated_at: t,
+    };
+    await acceptRowOrThrow(this.repo, 'exercises', row);
+    return row;
+  }
+
+  /** 找出同姓名、同生日的既有個案(含已結案),新增個案前用來提醒重複建檔。含個資,僅在本機比對。 */
+  async findDuplicatePatients(name: string, birthDate: string, excludeId: string | null = null): Promise<Patient[]> {
+    const n = name.replace(/\s+/g, '');
+    if (!n || !birthDate) return [];
+    return (await this.repo.list('patients')).filter((p) => p.id !== excludeId && p.birth_date === birthDate && p.name.replace(/\s+/g, '') === n);
+  }
+
+  /**
+   * 今日總覽:今天的行程(不含已取消)、所有未簽章草稿(依日期新→舊)。
+   * 只整理既有資料,不做任何臨床判讀。
+   */
+  async todayOverview(today: string): Promise<{
+    appointments: { appointment: Appointment; patient: Patient | null; encounter: Encounter | null }[];
+    drafts: { encounter: Encounter; patient: Patient | null }[];
+  }> {
+    const patients = new Map((await this.repo.list('patients')).map((p) => [p.id, p]));
+    const encounters = await this.repo.list('encounters');
+    const encById = new Map(encounters.map((e) => [e.id, e]));
+    const appointments = (await this.listAppointments(today, today))
+      .filter((a) => a.status !== 'cancelled')
+      .map((a) => ({ appointment: a, patient: a.patient_id ? (patients.get(a.patient_id) ?? null) : null, encounter: a.encounter_id ? (encById.get(a.encounter_id) ?? null) : null }));
+    const drafts = encounters
+      .filter((e) => e.status === 'draft')
+      .sort((a, b) => (b.service_date + b.start_time).localeCompare(a.service_date + a.start_time))
+      .map((e) => ({ encounter: e, patient: patients.get(e.patient_id) ?? null }));
+    return { appointments, drafts };
+  }
+
   /** 修改動作庫項目(例如維護示範影片網址) */
   async updateExercise(id: string, patch: Partial<Pick<Exercise, 'name' | 'video_ref' | 'region'>>): Promise<Exercise> {
     const cur = await this.repo.get('exercises', id);

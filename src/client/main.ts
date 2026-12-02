@@ -5,7 +5,7 @@ import type { Encounter, EncounterTrack, Gender, Location, Patient, Track } from
 import { goalProgressFor, testsUsedBy, trendFor } from '../shared/trend';
 import { nowTaipei, todayTaipei, timeNowTaipei } from '../shared/time';
 import { DomainError } from '../shared/validate';
-import { h } from './dom';
+import { h, timeInput, timeValue } from './dom';
 import { trendChart } from './chart';
 import { STATIC_MODE, STATIC_NOTICE } from './env';
 import { backupView, lastBackupLabel } from './backup';
@@ -15,11 +15,12 @@ import { soapReadonly } from './soapview';
 import { ltcDraftForm, ltcLockedCard } from './ltcform';
 import { canCorrect } from '../shared/ltc';
 import { scheduleViews, type ViewCtx } from './schedule';
-import { ltcBanner, ltcViews } from './ltcview';
+import { ltcViews } from './ltcview';
 import { resetImport, viewImport } from './importwizard';
 import { viewOverview, viewPrint } from './record';
 import { encounterLineCard, patientLineCard, viewLibrary } from './linecard';
 import { httpTransport, runSync, type SyncOutcome } from './sync';
+import { viewConflicts, viewToday } from './today';
 
 const TRACK_LABEL: Record<Track, string> = { self_pay: '自費', ltc: '長照', both: '自費+長照' };
 const ETRACK_LABEL: Record<EncounterTrack, string> = { self_pay: '自費', ltc: '長照' };
@@ -102,9 +103,9 @@ async function refreshStatus(): Promise<void> {
   const offline = !navigator.onLine || (lastSync !== null && !lastSync.ok);
   const needLogin = lastSync !== null && !lastSync.ok && lastSync.error === '需要登入';
   statusEl.className = `status${attn || needLogin ? ' attn' : offline ? ' offline' : ''}`;
-  statusEl.onclick = needLogin ? () => location.reload() : null;
+  statusEl.onclick = needLogin ? () => location.reload() : attn ? () => { location.hash = '#/conflicts'; } : null;
   statusEl.textContent = needLogin ? '登入已過期,點此重新登入' : attn
-    ? `${attn} 筆衝突待處理`
+    ? `${attn} 筆衝突待處理(點此處理)`
     : syncing
       ? '同步中…'
       : offline
@@ -135,6 +136,7 @@ function layout(title: string, body: (Node | null)[], back?: string): void {
   const inSchedule = location.hash.startsWith('#/schedule');
   const inLibrary = location.hash.startsWith('#/library');
   const inLtc = location.hash.startsWith('#/ltc');
+  const inToday = /^#?\/?$/.test(location.hash);
   const nodes: (Node | null)[] = [
     h('header', { className: 'bar' },
       back ? h('a', { className: 'home btn', href: back }, '‹') : null,
@@ -143,7 +145,12 @@ function layout(title: string, body: (Node | null)[], back?: string): void {
       h('button', { onclick: () => void doSync() }, '同步'),
     ),
     STATIC_MODE ? h('div', { className: 'precautions static-banner' }, h('b', null, 'ℹ 純本機版'), `${STATIC_NOTICE} `, h('a', { href: '#/backup' }, '匯出備份'), `(${lastBackupLabel()})`) : null,
-    back ? null : h('nav', { className: 'tabs' }, h('a', { href: '#/', className: inSchedule || inLibrary || inLtc ? '' : 'on' }, '個案'), h('a', { href: '#/schedule', className: inSchedule ? 'on' : '' }, '排程'), h('a', { href: '#/ltc', className: inLtc ? 'on' : '' }, '長照核銷'), h('a', { href: '#/library', className: inLibrary ? 'on' : '' }, '動作庫')),
+    back ? null : h('nav', { className: 'tabs' },
+      h('a', { href: '#/', className: inToday ? 'on' : '' }, '今天'),
+      h('a', { href: '#/patients', className: inToday || inSchedule || inLibrary || inLtc ? '' : 'on' }, '個案'),
+      h('a', { href: '#/schedule', className: inSchedule ? 'on' : '' }, '排程'),
+      h('a', { href: '#/ltc', className: inLtc ? 'on' : '' }, '長照'),
+      h('a', { href: '#/library', className: inLibrary ? 'on' : '' }, '動作庫')),
     ...body,
   ];
   app.replaceChildren(...nodes.filter((n): n is Node => n !== null));
@@ -164,6 +171,9 @@ async function render(): Promise<void> {
   editingView = false;
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   try {
+    if (parts.length === 0) return await viewToday(viewCtx, repo, timingSummary());
+    if (parts[0] === 'patients') return await viewPatientList();
+    if (parts[0] === 'conflicts') return await viewConflicts(viewCtx, repo);
     if (parts[0] === 'import') return await viewImport(viewCtx);
     if (parts[0] === 'ltc') {
       if (parts[1] === 'settings') return await ltc.viewLtcSettings(parts[2] ?? null);
@@ -182,9 +192,9 @@ async function render(): Promise<void> {
     if (parts[0] === 'patient' && parts[1] && parts[2] === 'edit') return await viewPatientForm(parts[1]);
     if (parts[0] === 'patient' && parts[1]) return await viewPatient(parts[1]);
     if (parts[0] === 'encounter' && parts[1]) return await viewEncounter(parts[1]);
-    return await viewPatientList();
+    return await viewToday(viewCtx, repo, timingSummary());
   } catch (e) {
-    layout('錯誤', [errorBox(describeError(e)), h('a', { className: 'btn', href: '#/' }, '回個案列表')]);
+    layout('錯誤', [errorBox(describeError(e)), h('a', { className: 'btn', href: '#/patients' }, '回個案列表')]);
   }
   await refreshStatus();
 }
@@ -215,8 +225,6 @@ async function viewPatientList(query = '', includeArchived = false): Promise<voi
   layout('個案', [
     h('div', { className: 'row' }, h('div', { className: 'grow' }, search), h('a', { className: 'btn primary', href: '#/patient/new' }, '＋ 新增個案')),
     h('label', { className: 'muted' }, archived, ' 顯示已結案'),
-    timingSummary() ? h('p', { className: 'muted' }, timingSummary() as string) : null,
-    await ltcBanner(viewCtx),
     h('div', { className: 'card list' },
       list.length === 0 ? h('p', { className: 'muted' }, '尚無個案。按「新增個案」開始。') : null,
       list.map((p) =>
@@ -265,6 +273,9 @@ async function viewPatientForm(id: string | null): Promise<void> {
   const msg = h('div');
 
   const field = (label: string, el: Node): HTMLElement => h('div', null, h('label', { className: 'f' }, label), el);
+  let dupConfirmed = false;
+  name.addEventListener('input', () => (dupConfirmed = false));
+  birth.addEventListener('input', () => (dupConfirmed = false));
 
   const save = async (ev: Event): Promise<void> => {
     ev.preventDefault();
@@ -287,6 +298,18 @@ async function viewPatientForm(id: string | null): Promise<void> {
       precautions: precautions.value.trim() || null,
     };
     try {
+      // 同姓名同生日的個案已存在:先提醒,避免同一人的病歷分散到兩個個案
+      if (!dupConfirmed) {
+        const dups = await svc.findDuplicatePatients(data.name, data.birth_date, cur?.id ?? null);
+        if (dups.length > 0) {
+          msg.replaceChildren(h('div', { className: 'precautions', role: 'alert' },
+            h('b', null, '⚠ 可能重複建檔'),
+            `已有同姓名、同生日的個案(${dups.length} 位)。同一人請使用既有個案,病歷才不會分散。\n`,
+            ...dups.map((d) => h('div', null, h('a', { href: `#/patient/${d.id}` }, `開啟既有個案:${d.name}(${d.birth_date}${d.phone ? `,${d.phone}` : ''}${d.archived_at ? ',已結案' : ''})`))),
+            h('p', null, h('button', { type: 'button', onclick: () => { dupConfirmed = true; form.requestSubmit(); } }, '不是同一人,仍要儲存'))));
+          return;
+        }
+      }
       const p = cur ? await svc.updatePatient(cur.id, data) : await svc.createPatient(data);
       void doSync();
       location.hash = `#/patient/${p.id}`;
@@ -295,8 +318,7 @@ async function viewPatientForm(id: string | null): Promise<void> {
     }
   };
 
-  layout(cur ? '編輯個案' : '新增個案', [
-    h('form', { className: 'card', onsubmit: (e: Event) => void save(e) },
+  const form: HTMLFormElement = h('form', { className: 'card', onsubmit: (e: Event) => void save(e) },
       field('姓名 *', name), field('出生日期 *', birth),
       h('div', { className: 'grid2' }, field('性別', gender), field('電話', phone)),
       field('地址', address),
@@ -310,9 +332,9 @@ async function viewPatientForm(id: string | null): Promise<void> {
       field('禁忌症與注意事項', precautions),
       msg,
       h('div', { className: 'row' }, h('button', { className: 'primary grow', type: 'submit' }, '儲存'),
-        h('a', { className: 'btn', href: cur ? `#/patient/${cur.id}` : '#/' }, '取消')),
-    ),
-  ], cur ? `#/patient/${cur.id}` : '#/');
+        h('a', { className: 'btn', href: cur ? `#/patient/${cur.id}` : '#/patients' }, '取消')),
+  );
+  layout(cur ? '編輯個案' : '新增個案', [form], cur ? `#/patient/${cur.id}` : '#/patients');
   await refreshStatus();
 }
 
@@ -333,8 +355,8 @@ async function viewPatient(id: string): Promise<void> {
   const canSelfPay = p.track !== 'ltc';
 
   const date = h('input', { type: 'date', value: todayTaipei() });
-  const start = h('input', { type: 'time', value: timeNowTaipei() });
-  const end = h('input', { type: 'time', value: timeNowTaipei() });
+  const start = timeInput(timeNowTaipei());
+  const end = timeInput(timeNowTaipei());
   const trackSel = h('select');
   const tracks: EncounterTrack[] = p.track === 'both' ? ['self_pay', 'ltc'] : [p.track];
   for (const t of tracks) trackSel.append(h('option', { value: t }, ETRACK_LABEL[t]));
@@ -344,7 +366,7 @@ async function viewPatient(id: string): Promise<void> {
     try {
       const e = await svc.createEncounter({
         patient_id: p.id, track: trackSel.value as EncounterTrack,
-        service_date: date.value, start_time: start.value, end_time: end.value,
+        service_date: date.value, start_time: timeValue(start), end_time: timeValue(end),
       });
       void doSync();
       location.hash = `#/encounter/${e.id}`;
@@ -460,7 +482,7 @@ async function viewPatient(id: string): Promise<void> {
         ),
       ),
     ),
-  ], '#/');
+  ], '#/patients');
   await refreshStatus();
 }
 
@@ -474,20 +496,28 @@ function minutesBetween(a: string, b: string): number | null {
 
 /**
  * 一鍵設定療程時長:結束 = 現在,開始 = 現在 − N 分。由治療師明確點選,系統不會自行猜測時間。
- * (到宅療程通常在個案還在現場時就寫紀錄,「開始」多半早於按下開始回診的時刻)
+ * 放在簽章按鈕正上方:新紀錄的開始/結束預設都是「按下開始回診的時刻」,簽章前點一下即可,不必展開時間欄位。
  */
-function durationChips(start: HTMLInputElement, end: HTMLInputElement, prevMinutes: number | null): HTMLElement {
-  const apply = (min: number): void => {
+function durationChips(start: HTMLInputElement, end: HTMLInputElement, prevMinutes: number | null, onApply: () => void): HTMLElement {
+  const opts = [...new Set([30, 45, 60, ...(prevMinutes ? [prevMinutes] : [])])].sort((x, y) => x - y);
+  const chips: HTMLButtonElement[] = [];
+  const apply = (min: number, btn: HTMLButtonElement): void => {
     const now = timeNowTaipei();
     const [hh, mm] = now.split(':').map(Number) as [number, number];
     const total = Math.max(0, hh * 60 + mm - min);
     start.value = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
     end.value = now;
+    for (const c of chips) c.classList.toggle('on', c === btn);
+    onApply();
   };
-  const opts = [...new Set([30, 45, 60, ...(prevMinutes ? [prevMinutes] : [])])].sort((x, y) => x - y);
-  return h('div', null,
-    h('label', { className: 'f' }, '一鍵設定療程時長(結束 = 現在)'),
-    h('div', { className: 'chips' }, opts.map((m) => h('button', { type: 'button', className: 'chip', onclick: () => apply(m) }, m === prevMinutes ? `${m} 分鐘(同上次)` : `${m} 分鐘`))),
+  for (const m of opts) {
+    const b = h('button', { type: 'button', className: 'chip' }, m === prevMinutes ? `${m} 分(同上次)` : `${m} 分`);
+    b.addEventListener('click', () => apply(m, b));
+    chips.push(b);
+  }
+  return h('div', { className: 'duration-chips' },
+    h('span', { className: 'muted' }, '療程時長(結束 = 現在)'),
+    h('div', { className: 'chips' }, chips),
   );
 }
 
@@ -512,8 +542,8 @@ async function viewEncounter(id: string): Promise<void> {
   const prevDurationMinutes = prevEnc ? minutesBetween(prevEnc.encounter.start_time, prevEnc.encounter.end_time) : null;
 
   const date = h('input', { type: 'date', value: e.service_date, disabled: locked });
-  const start = h('input', { type: 'time', value: e.start_time, disabled: locked });
-  const end = h('input', { type: 'time', value: e.end_time, disabled: locked });
+  const start = timeInput(e.start_time, locked);
+  const end = timeInput(e.end_time, locked);
   const loc = h('select', { disabled: locked },
     h('option', { value: '' }, '未填'), ...(['home', 'facility', 'community'] as Location[]).map((l) => h('option', { value: l }, LOC_LABEL[l])));
   loc.value = e.location ?? '';
@@ -530,16 +560,22 @@ async function viewEncounter(id: string): Promise<void> {
   };
   const saveMeta = (): Promise<Encounter> =>
     svc.updateEncounter(e.id, e.track === 'ltc'
-      ? { service_date: date.value, start_time: start.value, end_time: end.value } // 長照的代碼與地點在「長照申報紀錄」表單
-      : { service_date: date.value, start_time: start.value, end_time: end.value, location: (loc.value || null) as Location | null, service_code: code.value.trim() || null });
+      ? { service_date: date.value, start_time: timeValue(start), end_time: timeValue(end) } // 長照的代碼與地點在「長照申報紀錄」表單
+      : { service_date: date.value, start_time: timeValue(start), end_time: timeValue(end), location: (loc.value || null) as Location | null, service_code: code.value.trim() || null });
 
-  const metaCard = h('details', { className: 'card', open: e.track === 'ltc' || locked || e.end_time <= e.start_time },
+  const metaCard = h('details', { className: 'card', open: e.track === 'ltc' || locked },
     h('summary', null, `服務時間與地點:${e.service_date} ${e.start_time}–${e.end_time}`),
     h('div', { className: 'grid2' }, h('div', null, h('label', { className: 'f' }, '日期'), date), e.track === 'ltc' ? h('div') : h('div', null, h('label', { className: 'f' }, '地點'), loc)),
     h('div', { className: 'grid2' }, h('div', null, h('label', { className: 'f' }, '開始'), start), h('div', null, h('label', { className: 'f' }, '結束'), end)),
     e.track === 'ltc' ? null : h('label', { className: 'f' }, '服務代碼'), e.track === 'ltc' ? null : code,
-    locked || e.track !== 'self_pay' ? null : durationChips(start, end, prevDurationMinutes),
   );
+  const metaSummary = metaCard.querySelector('summary') as HTMLElement;
+  const refreshMetaSummary = (): void => { metaSummary.textContent = `服務時間與地點:${date.value} ${timeValue(start)}–${timeValue(end)}`; };
+  start.addEventListener('blur', refreshMetaSummary);
+  end.addEventListener('blur', refreshMetaSummary);
+  const needsDuration = e.end_time <= e.start_time;
+  const chipsEl = locked || e.track !== 'self_pay' ? null : durationChips(start, end, prevDurationMinutes, refreshMetaSummary);
+  if (chipsEl && needsDuration) chipsEl.classList.add('need');
 
   const statusRow = h('div', { className: 'row' },
     h('span', { className: `badge ${e.status}` }, STATUS_LABEL[e.status]), h('span', { className: 'badge' }, ETRACK_LABEL[e.track]), h('span', { className: 'badge' }, `版本 v${e.version}`),
@@ -648,8 +684,10 @@ async function viewEncounter(id: string): Promise<void> {
         await svc.signEncounter(e.id);
       } catch (err) {
         if (err instanceof DomainError && err.message.includes('結束時間')) {
-          metaCard.open = true; // 引導使用者到該改的欄位
-          metaCard.scrollIntoView({ block: 'center' });
+          // 引導使用者到該按的地方:直接點療程時長即可
+          chipsEl?.classList.add('need');
+          (chipsEl ?? metaCard).scrollIntoView({ block: 'center' });
+          if (!chipsEl) metaCard.open = true;
         }
         throw err;
       }
@@ -673,6 +711,7 @@ async function viewEncounter(id: string): Promise<void> {
     form.el,
     await encounterLineCard(viewCtx, p, e),
     msg,
+    chipsEl,
     h('div', { className: 'sign-bar' },
       h('button', { onclick: () => void run(async () => { await form.flush(); await saveMeta(); await render(); }) }, '儲存'),
       h('button', { className: 'primary', onclick: () => void sign() }, '簽章鎖定')),

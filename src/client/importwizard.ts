@@ -239,11 +239,11 @@ export async function viewImport(ctx: ViewCtx): Promise<void> {
       all.length > 200 ? h('p', { className: 'muted' }, `只顯示前 200 筆,完整清單請下載。`) : '',
       h('div', { className: 'row' },
         all.length ? h('button', { onclick: () => download(`匯入錯誤清單-${wiz.fileName.replace(/\.[^.]+$/, '')}.csv`, toCsv(errorRows({ ...r, errors: all }, header))) }, '下載錯誤清單(CSV)') : '',
-        h('a', { className: 'btn primary', href: '#/', onclick: () => { w = null; } }, '回到個案列表'),
+        h('a', { className: 'btn primary', href: '#/patients', onclick: () => { w = null; } }, '回到個案列表'),
         h('button', { onclick: () => { w = fresh(); void viewImport(ctx); } }, '再匯入一份'))));
   }
 
-  ctx.layout('匯入既有資料', body, wiz.step === 1 ? '#/' : undefined);
+  ctx.layout('匯入既有資料', body, wiz.step === 1 ? '#/patients' : undefined);
   await ctx.refreshStatus();
 }
 

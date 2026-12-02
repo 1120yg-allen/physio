@@ -192,4 +192,39 @@ describe('離線儲存與同步(0.4)', () => {
     });
     expect(res.results.map((r) => r.status).sort()).toEqual(['accepted', 'rejected']);
   });
+
+  it('衝突處理:另一台裝置已簽章時,本機修改被拒絕並保留伺服器版本;可「改用伺服器版本」或「再送一次」', async () => {
+    const server = new SqliteRepo(':memory:');
+    const a = await device(server, 'A', '2026-10-18T09:00:00+08:00');
+    const b = await device(server, 'B', '2026-10-18T10:00:00+08:00');
+    const p = await a.svc.createPatient(patientInput);
+    const e = await a.svc.createEncounter({ patient_id: p.id, track: 'self_pay', service_date: '2026-10-18', start_time: '14:00', end_time: '14:45' });
+    await a.svc.saveSoapNote(e.id, { subjective: { x: 'A' }, objective: null, assessment: null, plan: null });
+    await a.sync();
+    await b.sync();
+    b.setOnline(false);
+    await b.svc.saveSoapNote(e.id, { subjective: { x: 'B 離線修改' }, objective: null, assessment: null, plan: null });
+    await a.svc.signEncounter(e.id);
+    await a.sync();
+    b.setOnline(true);
+    expect((await b.sync()).needsAttention).toBe(1);
+
+    const [item] = (await b.repo.listOutbox()).filter((i) => i.rejected);
+    expect(item?.table).toBe('soap_notes');
+    expect((item?.server_row as { subjective: unknown }).subjective).toEqual({ x: 'A' });
+    // 本機修改仍在(未被丟棄)
+    expect((await b.repo.getByEncounter('soap_notes', e.id))?.subjective).toEqual({ x: 'B 離線修改' });
+
+    // 再送一次:仍被拒絕(已簽章),標記回來
+    await b.repo.retryRejected(item!.key);
+    expect((await b.repo.listOutbox()).filter((i) => i.rejected)).toHaveLength(0);
+    expect((await b.sync()).needsAttention).toBe(1);
+
+    // 改用伺服器版本:本機內容與伺服器一致,佇列清空
+    const [again] = (await b.repo.listOutbox()).filter((i) => i.rejected);
+    await b.repo.acceptServerVersion(again!);
+    expect((await b.repo.getByEncounter('soap_notes', e.id))?.subjective).toEqual({ x: 'A' });
+    expect(await b.repo.listOutbox()).toHaveLength(0);
+    expect((await b.sync()).needsAttention).toBe(0);
+  });
 });

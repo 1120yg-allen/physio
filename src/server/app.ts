@@ -9,7 +9,8 @@ import type { GcalService } from './gcal/service';
 import type { LineService } from './line/service';
 import { crossSiteBlocked, hostAllowed, LOGIN_JS, LOGIN_PAGE, securityHeaders, type AccessLog, type HostPolicy, type SessionAuth } from './security';
 import { DomainError } from '../shared/validate';
-import { listWitness, witnessPending } from './witness';
+import { listWitness, verifyWitness, witnessPending } from './witness';
+import { listBackups } from './backup';
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -98,10 +99,12 @@ export interface Services {
   accessLog?: AccessLog;
   /** 允許的 Host 名稱;未提供時不檢查(僅供測試) */
   hosts?: HostPolicy;
+  /** 備份目錄;提供時 /api/status 會回報最近一次備份日期 */
+  backupDir?: string;
 }
 
 export function createApp(repo: SqliteRepo, staticDir: string, services: Services = {}): Server {
-  const { gcal, line, auth, accessLog, hosts } = services;
+  const { gcal, line, auth, accessLog, hosts, backupDir } = services;
   return createServer((req, res) => {
     void (async () => {
       try {
@@ -157,6 +160,14 @@ export function createApp(repo: SqliteRepo, staticDir: string, services: Service
           // 裝置排入的 LINE 訊息(到達/完成/摘要/HEP):同步抵達後立即送出
           if (body.changes.some((c) => c.table === 'line_messages')) void line?.drain();
           return;
+        }
+        if (url === '/api/status' && req.method === 'GET') {
+          // 今日總覽用:最近一次備份日期、簽章見證鏈是否完整(只回筆數,不含個案資料)
+          const files = backupDir ? listBackups(backupDir) : [];
+          const last = files.length ? /(\d{4}-\d{2}-\d{2})/.exec(files[files.length - 1] as string)?.[1] ?? null : null;
+          witnessPending(repo);
+          const v = verifyWitness(repo);
+          return sendJson(res, 200, { backup_last: last, backup_configured: backupDir !== undefined, witness_total: v.total, witness_problems: v.problems.length });
         }
         if (url === '/api/witness' && req.method === 'GET') {
           return sendJson(res, 200, listWitness(repo).map((w) => ({ id: w.encounter_id, t: w.server_time, h: w.content_hash.slice(0, 12) })));

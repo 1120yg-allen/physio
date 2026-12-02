@@ -43,7 +43,7 @@ if (line.enabled) {
 }
 
 const accessLog = new AccessLog(join(dirname(cfg.dbPath), 'access.log'));
-createApp(repo, cfg.staticDir, { gcal, line, accessLog, hosts: hostPolicy(), ...(password ? { auth: new SessionAuth(password) } : {}) }).listen(cfg.port, cfg.host, () => {
+createApp(repo, cfg.staticDir, { gcal, line, accessLog, hosts: hostPolicy(), backupDir: cfg.backupDir, ...(password ? { auth: new SessionAuth(password) } : {}) }).listen(cfg.port, cfg.host, () => {
   console.log(`居家物理治療系統已啟動:http://${cfg.host}:${cfg.port}`);
   console.log(`資料庫:${cfg.dbPath}`);
   console.log(`備份目錄:${cfg.backupDir}`);

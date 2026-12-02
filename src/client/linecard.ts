@@ -78,7 +78,10 @@ export async function patientLineCard(ctx: ViewCtx, p: Patient): Promise<HTMLEle
     return card;
   }
   if (!status.enabled) {
-    card.append(h('p', { className: 'muted' }, `LINE 未啟用${status.reason ? `:${status.reason}` : ''}`));
+    card.append(
+      h('p', { className: 'muted' }, 'LINE 尚未設定。要用 LINE 提醒個案、通知家屬,需要先在電腦上填入 LINE 官方帳號的金鑰(步驟見操作手冊「2.5 通知家屬」)。不用 LINE 也不影響紀錄與排程。'),
+      ...(status.reason ? [h('details', { className: 'muted' }, h('summary', null, '技術細節(給協助設定的人看)'), status.reason)] : []),
+    );
     return card;
   }
   const links = (await getJson<{ links: LinkInfo[] }>(`/api/line/links?patient_id=${encodeURIComponent(p.id)}`))?.links ?? [];
@@ -146,7 +149,7 @@ export async function encounterLineCard(ctx: ViewCtx, p: Patient, e: Encounter):
   const has = (k: LineMessageKind): boolean => history.some((m) => m.kind === k && (m.status === 'queued' || m.status === 'sent'));
   const card = h('div', { className: 'card' }, h('h2', null, 'LINE 通知'));
 
-  if (status && !status.enabled) card.append(h('p', { className: 'muted' }, 'LINE 未啟用,訊息仍會先排入佇列,啟用並綁定後才會送出。'));
+  if (status && !status.enabled) card.append(h('p', { className: 'muted' }, 'LINE 尚未設定。按下通知會先存起來,設定好並綁定家屬後才會送出。'));
   else if (linkCount === 0) card.append(h('p', { className: 'precautions' }, '此個案尚未綁定 LINE。請到個案頁產生綁定碼,請家屬加入官方帳號並輸入。'));
   else if (linkCount !== null) card.append(h('p', { className: 'muted' }, `已綁定 ${linkCount} 位收件者。`));
 
@@ -252,8 +255,8 @@ export async function viewLibrary(ctx: ViewCtx): Promise<void> {
   };
   const resArea = h('textarea', { value: resourcesToText(getResources()), rows: 6, placeholder: '每行一個:名稱 | 網址', lang: 'zh-TW' });
   const resMsg = h('div');
-  const resCard = h('div', { className: 'card' },
-    h('h2', null, '運動資源網站'),
+  const resCard = h('details', { className: 'card' },
+    h('summary', null, `運動資源網站(${getResources().length} 個,附在居家運動訊息最後)`),
     h('p', { className: 'muted' }, '傳送居家運動與治療摘要時,會在最後附上這些網站,讓病人自行搜尋動作示範。訊息會註明「請以治療師示範與指示的動作和次數為準」。每行一個,格式:名稱 | 網址。此清單存在這台裝置的瀏覽器。'),
     resArea, resMsg,
     h('div', { className: 'row' },
@@ -265,11 +268,56 @@ export async function viewLibrary(ctx: ViewCtx): Promise<void> {
       } }, '儲存'),
       h('button', { onclick: () => { setResources(null); resArea.value = resourcesToText(DEFAULT_RESOURCES); resMsg.replaceChildren(h('div', { className: 'ok' }, '已還原預設清單')); } }, '還原預設')),
   );
+
+  // 搜尋與類別篩選(只在畫面上過濾,不改資料)
+  const search = h('input', { type: 'search', placeholder: '搜尋動作名稱', autocomplete: 'off', lang: 'zh-TW' });
+  let cat: Exercise['category'] | null = null;
+  const listEl = h('div', { className: 'card' });
+  const catChips = h('div', { className: 'chips' });
+  const draw = (): void => {
+    const q = search.value.trim();
+    const shown = list.filter((x) => (cat === null || x.category === cat) && (q === '' || x.name.includes(q)));
+    listEl.replaceChildren(...(shown.length ? shown.map(row) : [h('p', { className: 'muted' }, '沒有符合的動作。')]));
+    catChips.replaceChildren(...([null, 'manual', 'exercise', 'functional', 'education'] as (Exercise['category'] | null)[]).map((k) => {
+      const b = h('button', { type: 'button', className: `chip${cat === k ? ' on' : ''}` }, k ? CAT[k] : `全部(${list.length})`);
+      b.addEventListener('click', () => { cat = k; draw(); });
+      return b;
+    }));
+  };
+  search.addEventListener('input', draw);
+  draw();
+
+  // 新增自訂動作
+  const nName = h('input', { placeholder: '例:彈力帶髖外展', lang: 'zh-TW' });
+  const nCat = h('select', null, (['exercise', 'functional', 'manual', 'education'] as Exercise['category'][]).map((k) => h('option', { value: k }, CAT[k])));
+  const nSets = h('input', { type: 'text', inputMode: 'numeric', placeholder: '組數' });
+  const nReps = h('input', { type: 'text', inputMode: 'numeric', placeholder: '次數' });
+  const nDur = h('input', { placeholder: '時間(選填,例:5 分鐘)', lang: 'zh-TW' });
+  const nMsg = h('div');
+  const num = (v: string): number | null => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : null);
+  const addCard = h('details', { className: 'card' },
+    h('summary', null, '＋ 新增自訂動作'),
+    h('label', { className: 'f' }, '名稱'), nName,
+    h('label', { className: 'f' }, '類別'), nCat,
+    h('label', { className: 'f' }, '預設劑量(選填)'),
+    h('div', { className: 'grid3' }, nSets, nReps, nDur),
+    nMsg,
+    h('p', null, h('button', { className: 'primary', onclick: () => {
+      nMsg.replaceChildren();
+      void ctx.svc.createExercise({ name: nName.value, category: nCat.value as Exercise['category'], sets: num(nSets.value), reps: num(nReps.value), duration: nDur.value })
+        .then(() => { void ctx.doSync(); return ctx.render(); })
+        .catch((e: unknown) => nMsg.replaceChildren(ctx.errorBox(ctx.describeError(e))));
+    } }, '加入動作庫')),
+  );
+
   ctx.layout('動作庫', [
-    resCard,
-    h('p', { className: 'muted' }, '在此為動作貼上示範影片網址(例如 YouTube 不公開連結)。推送居家運動時會一併附上。'),
+    h('div', { className: 'row' }, h('div', { className: 'grow' }, search)),
+    catChips,
+    addCard,
+    h('p', { className: 'muted' }, '可為動作貼上示範影片網址(例如 YouTube 不公開連結),推送居家運動時會一併附上。'),
     msg,
-    h('div', { className: 'card' }, ...list.map(row)),
+    listEl,
+    resCard,
   ]);
   await ctx.refreshStatus();
 }

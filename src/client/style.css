@@ -164,3 +164,24 @@ table.tbl th { color: var(--sub); font-weight: 600; font-size: 14px; }
   details:not([open]) > *:not(summary) { display: block; }
   a { color: inherit; text-decoration: none; }
 }
+input.time24 { font-variant-numeric: tabular-nums; }
+input.bad { border-color: var(--danger); background: #fff7f6; }
+.duration-chips { margin-top: 12px; }
+.duration-chips .chips { margin: 4px 0 0; }
+.duration-chips.need { background: var(--warn-bg); border: 2px solid var(--warn-line); border-radius: 14px; padding: 8px 12px; }
+details.painmap { margin: 12px 0; }
+details.painmap > summary { cursor: pointer; padding: 10px 0; color: var(--sub); }
+/* 手機直式:人形圖一次顯示一面、放大約兩倍,以「正面/背面」切換 */
+.bm-side { display: none; }
+@media (max-width: 520px) {
+  .bm-side { display: flex; max-width: 260px; margin: 4px auto; }
+  .bm-side button { min-height: 40px; }
+  .bodymap-figs { grid-template-columns: 1fr; max-width: 280px; margin: 0 auto; }
+  .bodymap-figs.show-front .bm-back, .bodymap-figs.show-back .bm-front { display: none; }
+}
+/* 防止日期等欄位在手機上把版面撐寬 */
+.grid2 > *, .grid3 > * { min-width: 0; }
+input[type=date] { min-width: 0; max-width: 100%; }
+/* 導覽列:5 個分頁在手機上不斷行 */
+nav.tabs { gap: 6px; }
+nav.tabs a { white-space: nowrap; padding: 10px 4px; font-size: 17px; }

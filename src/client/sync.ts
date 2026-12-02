@@ -1,5 +1,6 @@
 // client 同步:先推本機待同步資料,再拉 server 新資料。
 // 任何失敗(含無網路)都只回報狀態,絕不阻擋本機讀寫(C4)。
+import type { AnyRow } from '../shared/schema';
 import type { SyncChange, SyncRequest, SyncResponse } from '../shared/sync';
 import { rowsEqual } from '../shared/validate';
 import type { IdbRepo } from './idb';
@@ -55,7 +56,7 @@ export async function runSync(repo: IdbRepo, transport: Transport): Promise<Sync
       await repo.clearOutbox(key);
     } else {
       // 已鎖定、版本分叉等無法自動解決的衝突:本機版本保留並標記,絕不丟棄,交由人工處理
-      await repo.markRejected(key, r.message ?? '被伺服器拒絕');
+      await repo.markRejected(key, r.message ?? '被伺服器拒絕', (r.current as AnyRow | null | undefined) ?? null);
     }
   }
 

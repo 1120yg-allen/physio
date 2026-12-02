@@ -5,8 +5,9 @@ import { addDays, addressOrder, appointmentsOn, dateOf, orderDiffersFromTime, ov
 import type { DataService } from '../shared/service';
 import { todayTaipei } from '../shared/time';
 import { DomainError } from '../shared/validate';
-import { h } from './dom';
+import { h, timeInput, timeValue } from './dom';
 import { STATIC_MODE } from './env';
+import { mapLink } from './today';
 
 export interface ViewCtx {
   svc: DataService;
@@ -108,6 +109,7 @@ export function scheduleViews(ctx: ViewCtx): {
                 enc
                   ? h('a', { className: 'btn primary', href: `#/encounter/${enc.id}` }, '開啟紀錄')
                   : h('button', { className: 'primary', onclick: () => void start() }, p ? '▶ 開始服務' : '指定個案後開始'),
+                a.location_text ? mapLink(a.location_text) : null,
                 h('a', { className: 'btn', href: `#/schedule/edit/${a.id}` }, '編輯'),
                 enc ? null : h('button', { className: 'danger', onclick: () => { if (confirm('確定取消此行程?')) void act(async () => { await svc.cancelAppointment(a.id); await ctx.render(); }); } }, '取消'),
               ],
@@ -141,7 +143,11 @@ export function scheduleViews(ctx: ViewCtx): {
 
   /** Google 行事曆卡片:依目前狀態顯示「設定 → 連結 → 同步/中斷」 */
   function gcalCard(g: GcalStatus | null, msg: HTMLElement): HTMLElement {
-    const card = h('div', { className: 'card' }, h('h2', null, 'Google 行事曆'));
+    // 已連結時直接顯示;尚未連結時收合,不擋在行程前面
+    const connected = g?.enabled === true;
+    const card: HTMLElement = connected
+      ? h('div', { className: 'card' }, h('h2', null, 'Google 行事曆'))
+      : h('details', { className: 'card' }, h('summary', null, g === null ? 'Google 行事曆(無法使用)' : 'Google 行事曆(尚未連結,點開設定)'));
     const fail = (data: Record<string, unknown>): void => msg.replaceChildren(ctx.errorBox(String(data.error ?? '操作失敗')));
 
     if (g === null) {
@@ -231,10 +237,10 @@ export function scheduleViews(ctx: ViewCtx): {
             h('a', { className: `btn${mode === 'day' ? ' on' : ''}`, href: `#/schedule/day/${date}` }, '日'),
             h('a', { className: `btn${mode === 'week' ? ' on' : ''}`, href: `#/schedule/week/${date}` }, '週')),
           h('a', { className: 'btn primary', href: `#/schedule/new/${mode === 'day' ? date : todayTaipei()}` }, '＋ 新增行程'))),
-      gcalEl,
       msg,
       ...sections,
       mode === 'day' ? routeHint(appointmentsOn(all, date), patients) : null,
+      gcalEl,
     ]);
     await ctx.refreshStatus();
   }
@@ -250,8 +256,8 @@ export function scheduleViews(ctx: ViewCtx): {
     const patientSel = h('select', { disabled: locked }, h('option', { value: '' }, cur && !cur.patient_id ? '(未指定個案)' : '選擇個案…'), patients.map((p) => h('option', { value: p.id }, `${p.name}(${p.track === 'both' ? '自費+長照' : TRACK[p.track]})`)));
     patientSel.value = cur?.patient_id ?? '';
     const dateIn = h('input', { type: 'date', value: cur ? dateOf(cur.start_at) : date });
-    const startIn = h('input', { type: 'time', value: cur ? timeOf(cur.start_at) : '14:00' });
-    const endIn = h('input', { type: 'time', value: cur ? timeOf(cur.end_at) : '15:00' });
+    const startIn = timeInput(cur ? timeOf(cur.start_at) : '14:00');
+    const endIn = timeInput(cur ? timeOf(cur.end_at) : '15:00');
     const trackSel = h('select', { disabled: locked }, h('option', { value: 'self_pay' }, '自費'), h('option', { value: 'ltc' }, '長照'));
     trackSel.value = cur?.track ?? 'self_pay';
     const loc = h('input', { value: cur?.location_text ?? '', placeholder: '到宅地址(預設帶入個案地址)', lang: 'zh-TW' });
@@ -269,7 +275,7 @@ export function scheduleViews(ctx: ViewCtx): {
     const save = async (): Promise<void> => {
       msg.replaceChildren();
       try {
-        const base = { date: dateIn.value, start: startIn.value, end: endIn.value, track: trackSel.value as EncounterTrack, location_text: loc.value.trim() || null, note: note.value.trim() || null };
+        const base = { date: dateIn.value, start: timeValue(startIn), end: timeValue(endIn), track: trackSel.value as EncounterTrack, location_text: loc.value.trim() || null, note: note.value.trim() || null };
         if (cur) {
           await svc.updateAppointment(cur.id, { ...base, ...(locked ? {} : { patient_id: patientSel.value || null }) });
         } else {

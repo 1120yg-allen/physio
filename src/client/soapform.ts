@@ -154,6 +154,16 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
   const doseOf = (e: Exercise): Dose => ({ ...emptyDose(), ...((e.default_dose ?? {}) as Partial<Dose>) });
 
   // ── S ──
+  /** 疼痛部位:完整模式直接展開;快速模式收合成一行摘要(點開才顯示人形圖),縮短頁面 */
+  function painSites(): HTMLElement {
+    const s = c.subjective;
+    const label = (): string => (s.nprs.site.length ? s.nprs.site.map(regionLabel).join('、') : '未標記');
+    if (full) return field('疼痛部位', bodyMap(s.nprs.site, (sites) => { s.nprs.site = sites; dirty(); }));
+    const sum = h('summary', null, `疼痛部位:${label()}(點此標記)`);
+    return h('details', { className: 'painmap' }, sum,
+      bodyMap(s.nprs.site, (sites) => { s.nprs.site = sites; sum.textContent = `疼痛部位:${label()}(點此標記)`; dirty(); }));
+  }
+
   function secS(): HTMLElement {
     const s = c.subjective;
     const out = h('output', null, s.nprs.score === null ? '–' : String(s.nprs.score));
@@ -176,7 +186,7 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
     return section('S', '主觀', 
       field('主訴(可按鍵盤麥克風語音輸入一句話)', text(s.chief_complaint, (v) => { s.chief_complaint = v; dirty(); }, '例:右膝爬樓梯還是會痛')),
       field('NPRS 疼痛(0–10)', h('div', { className: 'nprs' }, slider, out, clear)),
-      field('疼痛部位', bodyMap(s.nprs.site, (sites) => { s.nprs.site = sites; dirty(); })),
+      painSites(),
       prescribed.length
         ? field(`居家運動回報(處方:${prescribed.map(exName).join('、')})`,
             h('div', { className: 'stepper' }, h('button', { type: 'button', onclick: () => step(-1) }, '−'), rep, h('button', { type: 'button', onclick: () => step(1) }, '＋'), h('span', { className: 'muted' }, '次/週')))
