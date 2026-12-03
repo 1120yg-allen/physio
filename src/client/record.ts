@@ -10,11 +10,29 @@ import { trendChart } from './chart';
 import { h } from './dom';
 import type { ViewCtx } from './schedule';
 import { soapReadonly } from './soapview';
+import { examHistory, type ExamHistoryRow, type SoapContent } from '../shared/soap';
+import { intakeReadonly } from './intake';
+import { CONSENT_LABEL, getIssuer } from './billing';
+import { fetchWitness, fmtTs, witnessLabel } from './witness';
 
 const STATUS = { draft: '草稿', signed: '已簽章', submitted: '已送出申報' } as const;
 const TRACK = { self_pay: '自費', ltc: '長照' } as const;
 const LOC = { home: '居家', facility: '機構', community: '社區' } as const;
 const TRACK_P = { self_pay: '自費', ltc: '長照', both: '自費+長照' } as const;
+
+/** 歷次 ROM/MMT 對照表;欄位過多時每 chunk 個日期切一張表(列印不超出紙寬) */
+function examTables(title: string, dates: string[], rows: ExamHistoryRow[], chunk: number): HTMLElement[] {
+  if (rows.length === 0) return [];
+  const out: HTMLElement[] = [h('h3', null, title)];
+  for (let start = 0; start < dates.length; start += chunk) {
+    const ds = dates.slice(start, start + chunk);
+    out.push(h('div', { className: 'tblwrap' }, h('table', { className: 'tbl exam' },
+      h('tr', null, h('th', null, '項目'), ds.map((d) => h('th', null, d.slice(2)))),
+      rows.filter((r) => r.values.slice(start, start + chunk).some((v) => v !== null)).map((r) =>
+        h('tr', null, h('td', null, r.label), r.values.slice(start, start + chunk).map((v) => h('td', null, v ?? '–')))))));
+  }
+  return out;
+}
 
 const kv = (k: string, v: string | null | undefined): HTMLElement | '' => (v ? h('div', null, h('span', { className: 'muted' }, `${k}:`), v) : '');
 
@@ -56,6 +74,22 @@ export async function buildPatientRecord(ctx: ViewCtx, patientId: string, opts: 
     p.precautions ? h('div', { className: 'precautions' }, h('b', null, '⚠ 禁忌症與注意事項'), p.precautions) : '',
     p.history_note ? h('details', { open: opts.full }, h('summary', null, '歷史備註(匯入的原文)'), h('pre', { className: 'histnote' }, p.history_note)) : ''));
 
+  // ── 初評資料 ──
+  const intakes = await svc.listIntakes(patientId);
+  const intake = intakes[0];
+  root.append(h('div', { className: 'card' },
+    h('h2', null, '初評資料'),
+    intake
+      ? [h('div', { className: 'muted' }, `記錄日期 ${intake.recorded_on}${intakes.length > 1 ? `(歷次更新:${intakes.map((x) => x.recorded_on).reverse().join('、')})` : ''}`), intakeReadonly(intake)]
+      : h('p', { className: 'muted' }, '尚未填寫初評資料。')));
+
+  // ── 同意紀錄 ──
+  const consents = await svc.listConsents(patientId);
+  if (consents.length) {
+    root.append(h('div', { className: 'card' }, h('h2', null, '同意紀錄'),
+      consents.map((c) => h('div', null, `${CONSENT_LABEL[c.kind]}:${c.signer_name}(${c.signer_relation})${c.signed_on} 同意${c.revoked_on ? `,${c.revoked_on} 撤回` : ''}`))));
+  }
+
   // ── 目標進度 ──
   const repo = (svc as unknown as { repo: Parameters<typeof trendFor>[0] }).repo;
   if (goals.length) {
@@ -80,7 +114,29 @@ export async function buildPatientRecord(ctx: ViewCtx, patientId: string, opts: 
   }
   if (charts.length) root.append(h('div', { className: 'card' }, h('h2', null, '測驗趨勢'), ...charts));
 
+  // ── 歷次理學檢查(ROM/MMT) ──
+  const visits: { date: string; content: SoapContent }[] = [];
+  for (const rt of roots) {
+    if (rt.track !== 'self_pay') continue;
+    const chain = await svc.versionChain(rt.id);
+    const latest = chain[chain.length - 1] as Encounter;
+    visits.push({ date: latest.service_date, content: await svc.getSoapContent(latest.id) });
+  }
+  const exam = examHistory(visits);
+  if (exam.dates.length) {
+    // 總覽只看最近 6 次;列印全部,每 6 次切一張表
+    const dates = opts.full ? exam.dates : exam.dates.slice(-6);
+    const off = exam.dates.length - dates.length;
+    const trim = (rows: ExamHistoryRow[]): ExamHistoryRow[] => rows.map((r) => ({ label: r.label, values: r.values.slice(off) }));
+    root.append(h('div', { className: 'card' },
+      h('h2', null, '歷次理學檢查'),
+      h('p', { className: 'muted' }, `單位:度;* 為測量時疼痛。${opts.full ? '' : '只顯示最近 6 次,完整內容見列印版。'}`),
+      ...examTables('關節活動度', dates, trim(exam.rom), 6),
+      ...examTables('徒手肌力(MMT)', dates, trim(exam.mmt), 6)));
+  }
+
   // ── 歷程 ──
+  const witness = await fetchWitness();
   const timeline = h('div', { className: 'card' }, h('h2', null, `服務歷程(${roots.length} 次)`));
   if (roots.length === 0) timeline.append(h('p', { className: 'muted' }, '尚無服務紀錄'));
   for (const rt of roots) {
@@ -96,7 +152,13 @@ export async function buildPatientRecord(ctx: ViewCtx, patientId: string, opts: 
         h('span', { className: 'badge' }, TRACK[e.track]),
         h('span', { className: `badge ${e.status}` }, STATUS[e.status]),
         chain.length > 1 ? h('span', { className: 'badge' }, `v${e.version}${e.id === latest.id ? '(最新)' : '(已被取代)'}`) : '');
-      const meta = h('div', { className: 'muted' }, `建立 ${e.created_at}${e.signed_at ? `;簽章 ${e.signed_at}` : ''}`);
+      const meta = h('div', { className: 'muted' }, [
+        e.location ? `地點 ${LOC[e.location]}` : null,
+        e.track === 'self_pay' && e.service_code ? `代碼 ${e.service_code}` : null,
+        `建立 ${fmtTs(e.created_at)}`,
+        e.signed_at ? `簽章 ${fmtTs(e.signed_at)}(裝置時間)` : '未簽章',
+        e.signed_at ? witnessLabel(witness, e.id) : null,
+      ].filter(Boolean).join(';'));
       const one = content
         ? `${content.subjective.chief_complaint || '(未填主訴)'}${content.subjective.nprs.score !== null ? `・疼痛 ${content.subjective.nprs.score}/10` : ''}${content.objective.measures.length ? `・${content.objective.measures.map((m) => `${tests.find((t) => t.id === m.test_id)?.code ?? ''} ${m.value}${m.unit}`).join('、')}` : ''}`
         : rec ? `${e.service_code ?? ''} ${rec.completion ?? ''}・${rec.executed_content ?? ''}` : '';
@@ -126,14 +188,21 @@ export async function viewPrint(ctx: ViewCtx, patientId: string): Promise<void> 
   const { el, patient } = await buildPatientRecord(ctx, patientId, { full: true });
   const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
   const title = `${patient.name}-病歷-${today}`;
+  const issuer = getIssuer(); // 抬頭與治療師資料(在收據頁設定)
   document.title = title; // 瀏覽器「另存為 PDF」的預設檔名
   ctx.layout(`${patient.name} 完整病歷`, [
     h('div', { className: 'card no-print' },
       h('p', null, '點下方按鈕後,在列印視窗的「目的地」選擇「另存為 PDF」即可產生 PDF 檔。內容包含所有服務紀錄與歷史版本(含簽章時間)。'),
       h('p', { className: 'precautions' }, '此檔案含個案全部病歷資料,請妥善保管;轉診或交付他人時,請確認對方有權取得。'),
       h('div', { className: 'row' }, h('button', { className: 'primary', onclick: () => window.print() }, '🖨 列印 / 另存為 PDF'), h('a', { className: 'btn', href: `#/patient/${patientId}/overview` }, '返回'))),
-    h('div', { className: 'print-title' }, h('h1', null, `${patient.name} 完整病歷`), h('div', { className: 'muted' }, `匯出日期 ${today}`)),
+    h('div', { className: 'print-title' },
+      issuer.name ? h('div', null, [issuer.name, issuer.address, issuer.phone].filter(Boolean).join('・')) : null,
+      h('h1', null, `${patient.name} 完整病歷`), h('div', { className: 'muted' }, `匯出日期 ${today}`)),
     el,
+    h('div', { className: 'card print-sign' },
+      h('p', null, `物理治療師:${issuer.therapist || '＿＿＿＿＿＿'}${issuer.license ? `(證書字號 ${issuer.license})` : ''}`),
+      h('p', null, '簽章:＿＿＿＿＿＿＿＿　　日期:＿＿＿＿＿＿'),
+      h('p', { className: 'muted' }, '本病歷由系統匯出;已簽章紀錄不可修改,更正均以新版本保存並列於上方。')),
   ], `#/patient/${patientId}`);
   await ctx.refreshStatus();
 }

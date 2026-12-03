@@ -3,7 +3,7 @@
 import { referenceFor } from '../shared/norms';
 import type { Encounter, Exercise, Goal, Patient, TestDef } from '../shared/schema';
 import type { DataService } from '../shared/service';
-import { emptyDose, type Dose, type HepItem, type Intervention, type InterventionCategory, type Observation, type RiskFlag, type SoapContent, type Trend } from '../shared/soap';
+import { emptyDose, filledMmt, filledRom, MMT_GRADES, MMT_MUSCLES, PAIN_QUALITIES, ROM_JOINTS, type Dose, type HepItem, type Intervention, type InterventionCategory, type MmtItem, type Observation, type RiskFlag, type RomItem, type SoapContent, type Trend } from '../shared/soap';
 import { goalPct } from '../shared/trend';
 import { nowTaipei } from '../shared/time';
 import { allRegions, bodyMap, regionLabel } from './bodymap';
@@ -164,6 +164,29 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
       bodyMap(s.nprs.site, (sites) => { s.nprs.site = sites; sum.textContent = `疼痛部位:${label()}(點此標記)`; dirty(); }));
   }
 
+  /** 疼痛描述:性質(可複選)、型態、加重/緩解因子。快速模式收合 */
+  function painDetail(): HTMLElement {
+    const d = c.subjective.pain_detail;
+    const filled = d.quality.length > 0 || d.pattern || d.aggravating || d.easing;
+    const body = [
+      h('div', { className: 'chips' }, PAIN_QUALITIES.map((q) => {
+        const b = h('button', { type: 'button', className: `chip${d.quality.includes(q) ? ' on' : ''}` }, q);
+        b.addEventListener('click', () => {
+          d.quality = d.quality.includes(q) ? d.quality.filter((x) => x !== q) : [...d.quality, q];
+          b.classList.toggle('on', d.quality.includes(q));
+          dirty();
+        });
+        return b;
+      })),
+      field('型態', text(d.pattern, (v) => { d.pattern = v; dirty(); }, '例:持續、間歇、晨僵約 30 分鐘、夜間痛')),
+      h('div', { className: 'grid2' },
+        field('加重因子', text(d.aggravating, (v) => { d.aggravating = v; dirty(); }, '例:上下樓梯、久站')),
+        field('緩解因子', text(d.easing, (v) => { d.easing = v; dirty(); }, '例:休息、熱敷'))),
+    ];
+    if (full) return h('div', null, h('label', { className: 'f' }, '疼痛性質'), ...body);
+    return h('details', { className: 'painmap', open: Boolean(filled) }, h('summary', null, filled ? `疼痛描述:${d.quality.join('、') || '已填'}` : '疼痛描述(性質、加重/緩解因子)'), ...body);
+  }
+
   function secS(): HTMLElement {
     const s = c.subjective;
     const out = h('output', null, s.nprs.score === null ? '–' : String(s.nprs.score));
@@ -187,6 +210,7 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
       field('主訴(可按鍵盤麥克風語音輸入一句話)', text(s.chief_complaint, (v) => { s.chief_complaint = v; dirty(); }, '例:右膝爬樓梯還是會痛')),
       field('NPRS 疼痛(0–10)', h('div', { className: 'nprs' }, slider, out, clear)),
       painSites(),
+      painDetail(),
       prescribed.length
         ? field(`居家運動回報(處方:${prescribed.map(exName).join('、')})`,
             h('div', { className: 'stepper' }, h('button', { type: 'button', onclick: () => step(-1) }, '−'), rep, h('button', { type: 'button', onclick: () => step(1) }, '＋'), h('span', { className: 'muted' }, '次/週')))
@@ -296,6 +320,7 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
       pickerHolder,
       h('label', { className: 'f' }, '標準化測驗'),
       measureRows(),
+      physicalExam(),
       full ? h('label', { className: 'f' }, '生命徵象') : null,
       full
         ? h('div', { className: 'grid2' },
@@ -306,6 +331,80 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
         : null,
       full ? observationEditor(o.observations) : null,
     );
+  }
+
+  // ── 理學檢查:ROM、MMT、步態、平衡 ──
+  const prevRom = (r: RomItem): RomItem | undefined => ctx.prev?.objective.rom.find((x) => x.joint === r.joint && x.motion === r.motion && x.mode === r.mode && (x.left !== null || x.right !== null || x.mid !== null));
+  const prevMmt = (m: MmtItem): MmtItem | undefined => ctx.prev?.objective.mmt.find((x) => x.muscle === m.muscle && ((x.left ?? '') !== '' || (x.right ?? '') !== ''));
+  const deg = (n: number | null): string => (n === null ? '–' : `${n}°`);
+
+  function romRow(r: RomItem, idx: number): HTMLElement {
+    const j = ROM_JOINTS[r.joint];
+    const mode = h('div', { className: 'seg mini' }, (['A', 'P'] as const).map((m) => {
+      const b = h('button', { type: 'button', className: r.mode === m ? 'on' : '' }, m === 'A' ? '主動' : '被動');
+      b.addEventListener('click', () => { r.mode = m; redraw(); });
+      return b;
+    }));
+    const painB = h('button', { type: 'button', className: `chip${r.pain ? ' on' : ''}` }, '痛');
+    painB.addEventListener('click', () => { r.pain = !r.pain; painB.classList.toggle('on', r.pain); dirty(); });
+    const p = prevRom(r);
+    const values = j?.midline
+      ? h('div', { className: 'romvals' }, h('label', null, '角度'), numInput(r.mid, (v) => { r.mid = v; dirty(); }, '°'))
+      : h('div', { className: 'romvals' },
+          h('label', null, '左'), numInput(r.left, (v) => { r.left = v; dirty(); }, '°'),
+          h('label', null, '右'), numInput(r.right, (v) => { r.right = v; dirty(); }, '°'));
+    return h('div', { className: 'irow' },
+      h('div', { className: 'top' }, h('span', { className: 'nm' }, `${j?.label ?? r.joint} ${r.motion}`), mode, painB,
+        h('button', { type: 'button', className: 'chip', ariaLabel: '移除', onclick: () => { c.objective.rom.splice(idx, 1); redraw(); } }, '✕')),
+      values,
+      p ? h('div', { className: 'ref' }, `上次:${j?.midline ? deg(p.mid) : `左 ${deg(p.left)} 右 ${deg(p.right)}`}${p.pain ? '(疼痛)' : ''}`) : null);
+  }
+
+  function mmtRow(m: MmtItem, idx: number): HTMLElement {
+    const grade = (v: string | null, set: (g: string | null) => void): HTMLSelectElement => {
+      const sel = h('select', null, h('option', { value: '' }, '–'), MMT_GRADES.map((g) => h('option', { value: g }, g)));
+      sel.value = v ?? '';
+      sel.addEventListener('change', () => { set(sel.value || null); dirty(); });
+      return sel;
+    };
+    const p = prevMmt(m);
+    return h('div', { className: 'irow' },
+      h('div', { className: 'top' }, h('span', { className: 'nm' }, m.muscle),
+        h('button', { type: 'button', className: 'chip', ariaLabel: '移除', onclick: () => { c.objective.mmt.splice(idx, 1); redraw(); } }, '✕')),
+      h('div', { className: 'romvals' }, h('label', null, '左'), grade(m.left, (g) => { m.left = g; }), h('label', null, '右'), grade(m.right, (g) => { m.right = g; })),
+      p ? h('div', { className: 'ref' }, `上次:左 ${p.left ?? '–'} 右 ${p.right ?? '–'}`) : null);
+  }
+
+  function physicalExam(): HTMLElement {
+    const o = c.objective;
+    // 新增 ROM:先選關節,再選動作
+    const jointSel = h('select', { ariaLabel: '新增關節活動度' }, h('option', { value: '' }, '＋ 新增關節活動度…'),
+      Object.entries(ROM_JOINTS).map(([k, j]) => h('optgroup', { label: j.label }, j.motions.map((m) => h('option', { value: `${k}|${m}` }, `${j.label} ${m}`)))));
+    jointSel.addEventListener('change', () => {
+      const [joint, motion] = jointSel.value.split('|') as [string, string];
+      if (!joint) return;
+      o.rom.push({ joint, motion, mode: 'A', left: null, right: null, mid: null, pain: false });
+      redraw();
+    });
+    const muscleSel = h('select', { ariaLabel: '新增徒手肌力' }, h('option', { value: '' }, '＋ 新增徒手肌力(MMT)…'), MMT_MUSCLES.map((m) => h('option', { value: m }, m)));
+    muscleSel.addEventListener('change', () => {
+      if (!muscleSel.value) return;
+      o.mmt.push({ muscle: muscleSel.value, left: null, right: null });
+      redraw();
+    });
+    const body = [
+      h('label', { className: 'f' }, '關節活動度(度)'),
+      ...o.rom.map(romRow), jointSel,
+      h('label', { className: 'f' }, '徒手肌力(MMT 0–5)'),
+      ...o.mmt.map(mmtRow), muscleSel,
+      field('步態', text(o.gait, (v) => { o.gait = v; dirty(); }, '例:右側減痛步態、步幅縮短,使用四腳拐')),
+      field('平衡', text(o.balance, (v) => { o.balance = v; dirty(); }, '例:閉眼站立 5 秒搖晃,需扶物轉身')),
+    ];
+    if (full) return h('div', null, ...body);
+    const n = filledRom(o.rom).length + filledMmt(o.mmt).length;
+    const pending = o.rom.length + o.mmt.length - n;
+    return h('details', { className: 'painmap', open: o.rom.length + o.mmt.length > 0 },
+      h('summary', null, `理學檢查(ROM/肌力/步態/平衡)${n ? `:已填 ${n} 項` : ''}${pending ? `,${pending} 項待測` : ''}`), ...body);
   }
 
   function observationEditor(list: Observation[]): HTMLElement {

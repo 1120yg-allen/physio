@@ -1,6 +1,6 @@
 // 已簽章 SOAP 的唯讀「專業版」檢視。
 import type { Exercise, TestDef } from '../shared/schema';
-import type { Dose, SoapContent } from '../shared/soap';
+import { filledMmt, filledRom, mmtText, romText, type Dose, type SoapContent } from '../shared/soap';
 import { regionLabel } from './bodymap';
 import { h } from './dom';
 
@@ -23,12 +23,18 @@ export function soapReadonly(c: SoapContent, tests: TestDef[], exercises: Exerci
   const p = c.plan;
   const v = o.vitals;
 
-  const card = (title: string, ...kids: HTMLElement[]): HTMLElement => h('div', { className: 'card ro' }, h('h2', null, title), h('dl', null, ...kids));
+  // 該段沒有任何內容時明確標示「未填」,列印時不會出現看不出意思的空白框
+  const card = (title: string, ...kids: HTMLElement[]): HTMLElement =>
+    h('div', { className: 'card ro' }, h('h2', null, title), kids.length ? h('dl', null, ...kids) : h('p', { className: 'muted' }, '(本次未填)'));
 
   return h('div', null,
     card('S 主觀',
       ...row('主訴', s.chief_complaint),
       ...row('NPRS', s.nprs.score !== null && `${s.nprs.score} / 10${s.nprs.site.length ? `(${s.nprs.site.map(regionLabel).join('、')})` : ''}`),
+      ...row('疼痛性質', s.pain_detail.quality.join('、')),
+      ...row('疼痛型態', s.pain_detail.pattern),
+      ...row('加重因子', s.pain_detail.aggravating),
+      ...row('緩解因子', s.pain_detail.easing),
       ...row('Borg RPE', s.borg_rpe !== null && String(s.borg_rpe)),
       ...row('居家運動回報', s.hep_adherence.reported_sessions !== null && `${s.hep_adherence.reported_sessions} 次/週${s.hep_adherence.note ? `;${s.hep_adherence.note}` : ''}`),
       ...row('睡眠/食慾/情緒', [s.flags.sleep && '睡眠不佳', s.flags.appetite && '食慾不佳', s.flags.mood && '情緒低落', s.flags.note].filter(Boolean).join('、')),
@@ -37,6 +43,10 @@ export function soapReadonly(c: SoapContent, tests: TestDef[], exercises: Exerci
       ...row('介入', o.interventions.map((i) => `[${CAT[i.category]}] ${ex(i.item_id)} ${dose(i.dose)}`.trim()).join('\n')),
       ...row('測驗', o.measures.map((m) => `${tn(m.test_id)?.name ?? m.test_id}:${m.value} ${m.unit}`).join('\n')),
       ...row('生命徵象', [v.bp_s !== null && v.bp_d !== null && `血壓 ${v.bp_s}/${v.bp_d}`, v.hr !== null && `心率 ${v.hr}`, v.spo2 !== null && `血氧 ${v.spo2}%`].filter(Boolean).join('  ')),
+      ...row('關節活動度', filledRom(o.rom).map(romText).join('\n')),
+      ...row('徒手肌力(MMT)', filledMmt(o.mmt).map(mmtText).join('\n')),
+      ...row('步態', o.gait),
+      ...row('平衡', o.balance),
       ...row('觀察', o.observations.map((b) => `${regionLabel(b.region)}:${[...b.quality_tag, b.note].filter(Boolean).join('、')}`).join('\n')),
     ),
     card('A 評估',

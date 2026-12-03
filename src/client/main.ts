@@ -21,22 +21,12 @@ import { viewOverview, viewPrint } from './record';
 import { encounterLineCard, patientLineCard, viewLibrary } from './linecard';
 import { httpTransport, runSync, type SyncOutcome } from './sync';
 import { viewConflicts, viewToday } from './today';
+import { intakeCard, viewIntakeForm } from './intake';
+import { fetchWitness, fmtTs, witnessLabel } from './witness';
 import { consentCard, patientReceiptCard, viewReceipt, viewReceiptForm, viewStats } from './billing';
 
 const TRACK_LABEL: Record<Track, string> = { self_pay: '自費', ltc: '長照', both: '自費+長照' };
 const ETRACK_LABEL: Record<EncounterTrack, string> = { self_pay: '自費', ltc: '長照' };
-/** 取得伺服器見證時間;離線或純本機版回傳 null(簽章時間僅來自裝置時鐘,標示「待確認」)。 */
-async function fetchWitness(): Promise<Map<string, string> | null> {
-  if (STATIC_MODE || !navigator.onLine) return null;
-  try {
-    const r = await fetch('api/witness', { signal: AbortSignal.timeout(3000) });
-    if (!r.ok) return null;
-    return new Map(((await r.json()) as { id: string; t: string }[]).map((w) => [w.id, w.t]));
-  } catch {
-    return null;
-  }
-}
-
 const STATUS_LABEL = { draft: '草稿', signed: '已簽章', submitted: '已送出申報' } as const;
 const LOC_LABEL: Record<Location, string> = { home: '居家', facility: '機構', community: '社區' };
 
@@ -190,6 +180,7 @@ async function render(): Promise<void> {
       if (parts[1] === 'edit' && parts[2]) return await sched.viewAppointmentForm(parts[2], todayTaipei());
       return await sched.viewSchedule(parts[1] === 'week' ? 'week' : 'day', parts[2] ?? todayTaipei());
     }
+    if (parts[0] === 'patient' && parts[1] && parts[2] === 'intake') return await viewIntakeForm(viewCtx, parts[1]);
     if (parts[0] === 'patient' && parts[1] && parts[2] === 'overview') return await viewOverview(viewCtx, parts[1]);
     if (parts[0] === 'patient' && parts[1] && parts[2] === 'print') return await viewPrint(viewCtx, parts[1]);
     if (parts[0] === 'patient' && parts[1] === 'new') return await viewPatientForm(null);
@@ -446,6 +437,7 @@ async function viewPatient(id: string): Promise<void> {
           : h('button', { className: 'danger', onclick: () => { if (confirm('確定結案?資料會保留,不會刪除。')) void svc.archivePatient(p.id).then(() => { void doSync(); return render(); }); } }, '結案'),
       ),
     ),
+    await intakeCard(viewCtx, p),
     p.archived_at || !canSelfPay ? null : h('div', { className: 'card' },
       h('button', { className: 'primary', onclick: () => void startVisit() }, '▶ 開始自費回診(快速模式)'),
       h('p', { className: 'muted' }, '會自動帶入上次治療的介入與居家運動處方,只需校對差異點。'),
@@ -583,6 +575,10 @@ async function viewEncounter(id: string): Promise<void> {
   const chipsEl = locked || e.track !== 'self_pay' ? null : durationChips(start, end, prevDurationMinutes, refreshMetaSummary);
   if (chipsEl && needsDuration) chipsEl.classList.add('need');
 
+  // 初評的診斷與主要問題:寫紀錄時對照用
+  const intake = await svc.latestIntake(p.id);
+  const dxText = intake ? intake.diagnoses.items.map((d) => [d.code, d.label].filter(Boolean).join(' ')).join('、') : '';
+  const dxLine = dxText || intake?.problems ? h('div', { className: 'muted dxline' }, [dxText && `診斷:${dxText}`, intake?.problems && `主要問題:${intake.problems}`].filter(Boolean).join('\n')) : null;
   const statusRow = h('div', { className: 'row' },
     h('span', { className: `badge ${e.status}` }, STATUS_LABEL[e.status]), h('span', { className: 'badge' }, ETRACK_LABEL[e.track]), h('span', { className: 'badge' }, `版本 v${e.version}`),
     e.id !== latest.id ? h('a', { className: 'btn', href: `#/encounter/${latest.id}` }, '前往最新版本') : null);
@@ -593,7 +589,7 @@ async function viewEncounter(id: string): Promise<void> {
     chain.slice().reverse().map((v) =>
       h('div', { className: `version${v.id === e.id ? ' cur' : ''}` },
         h('a', { href: `#/encounter/${v.id}` }, `v${v.version}`), ` · ${STATUS_LABEL[v.status]}`,
-        h('div', { className: 'muted' }, `建立 ${v.created_at}${v.signed_at ? `\n簽章 ${v.signed_at}(裝置時間)\n${witness === null ? '伺服器見證:無法連線,待確認' : witness.has(v.id) ? `伺服器見證 ${witness.get(v.id)}` : '伺服器見證:待伺服器確認'}` : ''}`),
+        h('div', { className: 'muted' }, `建立 ${fmtTs(v.created_at)}${v.signed_at ? `\n簽章 ${fmtTs(v.signed_at)}(裝置時間)\n${witnessLabel(witness, v.id)}` : ''}`),
       ),
     ),
   );
@@ -613,7 +609,7 @@ async function viewEncounter(id: string): Promise<void> {
       : h('a', { className: 'btn', href: `#/receipt/new/${p.id}/${e.id}` }, '開立收據');
     const body: (Node | null)[] = [
       precautionsBox(p, true),
-      h('div', { className: 'card' }, statusRow, h('p', { className: 'muted' }, `已於 ${e.signed_at} 簽章鎖定,不可直接修改。如需更正請建立新版本,原版本會完整保留。`), msg,
+      h('div', { className: 'card' }, statusRow, dxLine, h('p', { className: 'muted' }, `已於 ${e.signed_at} 簽章鎖定,不可直接修改。如需更正請建立新版本,原版本會完整保留。`), msg,
         h('div', { className: 'row' }, reviseBtn, receiptLink)),
       metaCard,
       e.track === 'self_pay' ? soapReadonly(await svc.getSoapContent(e.id), tests, exercises) : await ltcLockedCard(viewCtx, p, e, e.id === latest.id),
@@ -631,7 +627,7 @@ async function viewEncounter(id: string): Promise<void> {
     const lform = await ltcDraftForm(viewCtx, p, e);
     layout(`${p.name} ${e.service_date}`, [
       precautionsBox(p, true),
-      h('div', { className: 'card' }, statusRow, msg),
+      h('div', { className: 'card' }, statusRow, dxLine, msg),
       metaCard,
       lform.el,
       await encounterLineCard(viewCtx, p, e),
@@ -711,6 +707,7 @@ async function viewEncounter(id: string): Promise<void> {
     precautionsBox(p, true),
     h('div', { className: 'card' },
       statusRow,
+      dxLine,
       h('div', { className: 'row' },
         h('div', { className: 'seg grow' },
           h('button', { className: mode === 'quick' ? 'on' : '', onclick: () => void setMode('quick') }, '快速模式'),

@@ -1,7 +1,7 @@
 // 資料寫入的業務規則。server 收到同步資料、client 本機寫入都經過 acceptRow,
 // 因此「簽章後鎖定」「版本不分叉」在兩端皆被強制(CLAUDE.md C2、C3)。
 import type { Repo } from './repo';
-import type { Appointment, Consent, Encounter, LineMessage, LtcRecord, Patient, Receipt, SoapNote, TableName, TableRows } from './schema';
+import type { Appointment, Consent, Encounter, Intake, LineMessage, LtcRecord, Patient, Receipt, SoapNote, TableName, TableRows } from './schema';
 import { canCorrect, canTransition } from './ltc';
 import { compareIso } from './time';
 import { DomainError, normalizeRow, rowsEqual, validateShape } from './validate';
@@ -82,6 +82,8 @@ async function checkTable<T extends TableName>(
       return checkReceipt(repo, row as Receipt, existing as Receipt | null);
     case 'consents':
       return checkConsent(repo, row as Consent, existing as Consent | null);
+    case 'intakes':
+      return checkIntake(repo, row as Intake, existing as Intake | null);
     case 'goals': {
       const g = row as TableRows['goals'];
       if (!(await repo.get('patients', g.patient_id))) throw new Rejection('orphan', '目標所屬個案不存在');
@@ -194,6 +196,17 @@ async function checkConsent(repo: Repo, row: Consent, existing: Consent | null):
   if (existing) {
     checkLww(row, existing);
     if (existing.revoked_on !== null && row.revoked_on === null) throw new Rejection('locked', '已撤回的同意不可改回有效,請新增一筆同意紀錄');
+  }
+}
+
+/** 初評資料:只能新增(內容相同的重送已在 acceptRow 略過) */
+async function checkIntake(repo: Repo, row: Intake, existing: Intake | null): Promise<void> {
+  if (existing) throw new Rejection('locked', '初評資料不可修改,請新增一筆更新');
+  if (!(await repo.get('patients', row.patient_id))) throw new Rejection('orphan', '初評資料所屬個案不存在');
+  if (!DATE_RE.test(row.recorded_on)) throw new Rejection('invalid', '記錄日期格式須為 YYYY-MM-DD');
+  const items = Array.isArray(row.diagnoses.items) ? row.diagnoses.items : null;
+  if (!items || items.some((d) => typeof d.code !== 'string' || typeof d.label !== 'string' || (d.code.trim() === '' && d.label.trim() === ''))) {
+    throw new Rejection('invalid', '診斷每一列至少要有代碼或名稱');
   }
 }
 

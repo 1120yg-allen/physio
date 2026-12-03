@@ -317,6 +317,37 @@ export interface Consent {
   updated_at: string;
 }
 
+/**
+ * 初評/基本病史(規格外新增,使用者同意)。個案層級,與每次服務紀錄分開,只輸入一次(C5)。
+ * 只能新增、不可修改或刪除:每次「更新」都新增一筆,最新一筆為準,舊的保留作為軌跡(C2 精神)。
+ * 全部為特種個資,不寫 log。系統只記錄,不做任何判讀。
+ */
+export interface Intake {
+  id: string;
+  patient_id: string;
+  recorded_on: string;
+  /** 診斷 { items: [{ code: 'M17.11', label: '右膝退化性關節炎' }] },ICD-10 由治療師自行填寫 */
+  diagnoses: { items: { code: string; label: string }[] };
+  referral_source: string | null;
+  /** 發病/受傷日期與經過 */
+  onset: string | null;
+  problems: string | null;
+  medical_history: string | null;
+  surgical_history: string | null;
+  medications: string | null;
+  allergies: string | null;
+  falls: string | null;
+  assistive_devices: string | null;
+  home_environment: string | null;
+  caregiver: string | null;
+  /** 病前功能/日常活動 */
+  prior_function: string | null;
+  patient_goals: string | null;
+  other: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TableRows {
   patients: Patient;
   encounters: Encounter;
@@ -335,6 +366,7 @@ export interface TableRows {
   ltc_suspensions: LtcSuspension;
   receipts: Receipt;
   consents: Consent;
+  intakes: Intake;
 }
 
 export type TableName = keyof TableRows;
@@ -613,6 +645,31 @@ export const TABLES: readonly TableDef[] = [
       { name: 'method', type: 'text', required: true, enum: ['paper', 'verbal', 'line', 'other'] },
       { name: 'note', type: 'text' },
       { name: 'revoked_on', type: 'text' },
+      ...ts,
+    ],
+  },
+  {
+    name: 'intakes',
+    indexes: ['patient_id'],
+    columns: [
+      { name: 'id', type: 'text', required: true },
+      { name: 'patient_id', type: 'text', required: true },
+      { name: 'recorded_on', type: 'text', required: true },
+      { name: 'diagnoses', type: 'json', required: true },
+      { name: 'referral_source', type: 'text' },
+      { name: 'onset', type: 'text' },
+      { name: 'problems', type: 'text' },
+      { name: 'medical_history', type: 'text' },
+      { name: 'surgical_history', type: 'text' },
+      { name: 'medications', type: 'text' },
+      { name: 'allergies', type: 'text' },
+      { name: 'falls', type: 'text' },
+      { name: 'assistive_devices', type: 'text' },
+      { name: 'home_environment', type: 'text' },
+      { name: 'caregiver', type: 'text' },
+      { name: 'prior_function', type: 'text' },
+      { name: 'patient_goals', type: 'text' },
+      { name: 'other', type: 'text' },
       ...ts,
     ],
   },

@@ -39,9 +39,38 @@ export interface HepItem {
   video_ref: string | null;
 }
 
+/** 疼痛描述(規格外擴充):性質、加重/緩解因子、型態 */
+export interface PainDetail {
+  quality: string[];
+  aggravating: string;
+  easing: string;
+  pattern: string;
+}
+
+/** 關節活動度一列:左右側各一值;頸、軀幹等中線部位只填 mid。單位:度 */
+export interface RomItem {
+  joint: string;
+  motion: string;
+  /** A=主動(AROM)、P=被動(PROM) */
+  mode: 'A' | 'P';
+  left: number | null;
+  right: number | null;
+  mid: number | null;
+  /** 測量時誘發疼痛 */
+  pain: boolean;
+}
+
+/** 徒手肌力測試(MMT)一列:0–5 級,可加 +/-(例:4-、3+) */
+export interface MmtItem {
+  muscle: string;
+  left: string | null;
+  right: string | null;
+}
+
 export interface Subjective {
   chief_complaint: string;
   nprs: { score: number | null; site: string[] };
+  pain_detail: PainDetail;
   borg_rpe: number | null;
   hep_adherence: { prescribed: string[]; reported_sessions: number | null; note: string };
   flags: { sleep: boolean; appetite: boolean; mood: boolean; note: string };
@@ -52,6 +81,12 @@ export interface Objective {
   measures: Measure[];
   observations: Observation[];
   interventions: Intervention[];
+  rom: RomItem[];
+  mmt: MmtItem[];
+  /** 步態描述(治療師記錄,系統不判讀) */
+  gait: string;
+  /** 平衡/姿勢控制描述 */
+  balance: string;
 }
 
 export interface GoalProgress {
@@ -91,6 +126,7 @@ export function emptySoap(): SoapContent {
     subjective: {
       chief_complaint: '',
       nprs: { score: null, site: [] },
+      pain_detail: { quality: [], aggravating: '', easing: '', pattern: '' },
       borg_rpe: null,
       hep_adherence: { prescribed: [], reported_sessions: null, note: '' },
       flags: { sleep: false, appetite: false, mood: false, note: '' },
@@ -100,6 +136,10 @@ export function emptySoap(): SoapContent {
       measures: [],
       observations: [],
       interventions: [],
+      rom: [],
+      mmt: [],
+      gait: '',
+      balance: '',
     },
     assessment: { goal_progress: [], clinical_reasoning: '', trend: null, risk_flags: [] },
     plan: { next_focus: '', hep: [], frequency_change: '', referral: '' },
@@ -123,6 +163,7 @@ export function parseSoap(note: Pick<SoapNote, 'subjective' | 'objective' | 'ass
       ...base.subjective,
       ...s,
       nprs: { ...base.subjective.nprs, ...(s.nprs ?? {}) },
+      pain_detail: { ...base.subjective.pain_detail, ...(s.pain_detail ?? {}) },
       hep_adherence: { ...base.subjective.hep_adherence, ...(s.hep_adherence ?? {}) },
       flags: { ...base.subjective.flags, ...(s.flags ?? {}) },
     },
@@ -154,6 +195,9 @@ export function prefillFromPrevious(prev: SoapContent | null): SoapContent {
   next.plan.hep = prev.plan.hep.map((h) => ({ ...h, dose: { ...h.dose } }));
   next.plan.next_focus = prev.plan.next_focus;
   next.subjective.hep_adherence.prescribed = prev.plan.hep.map((h) => h.item_id);
+  // ROM/MMT:只帶入「上次量過哪些項目」,數值留空重新測量(舊值顯示為參考,不冒充本次數值)
+  next.objective.rom = prev.objective.rom.map((r) => ({ ...r, left: null, right: null, mid: null, pain: false }));
+  next.objective.mmt = prev.objective.mmt.map((m) => ({ ...m, left: null, right: null }));
   return next;
 }
 
@@ -162,7 +206,8 @@ export function soapMissing(c: SoapContent): string[] {
   const missing: string[] = [];
   if (c.subjective.chief_complaint.trim() === '') missing.push('主訴');
   const o = c.objective;
-  if (o.interventions.length + o.measures.length + o.observations.length === 0) missing.push('介入、測驗或觀察(至少一項)');
+  const objectiveCount = o.interventions.length + o.measures.length + o.observations.length + filledRom(o.rom).length + filledMmt(o.mmt).length + (o.gait.trim() ? 1 : 0) + (o.balance.trim() ? 1 : 0);
+  if (objectiveCount === 0) missing.push('介入、測驗或觀察(至少一項)');
   return missing;
 }
 
@@ -173,4 +218,89 @@ export function pickPreviousEncounter(all: Encounter[], excludeId: string | null
     .filter((e) => e.track === 'self_pay' && e.id !== excludeId && !superseded.has(e.id))
     .sort((a, b) => b.service_date.localeCompare(a.service_date) || b.start_time.localeCompare(a.start_time) || b.created_at.localeCompare(a.created_at));
   return cand[0] ?? null;
+}
+
+/** 有填數值的 ROM 列(快速模式帶入但未測的空列不算) */
+export function filledRom(list: RomItem[]): RomItem[] {
+  return list.filter((r) => r.left !== null || r.right !== null || r.mid !== null);
+}
+
+/** 有填等級的 MMT 列 */
+export function filledMmt(list: MmtItem[]): MmtItem[] {
+  return list.filter((m) => (m.left ?? '') !== '' || (m.right ?? '') !== '');
+}
+
+/** MMT 等級選項 */
+export const MMT_GRADES = ['0', '1', '2-', '2', '2+', '3-', '3', '3+', '4-', '4', '4+', '5'] as const;
+
+/** 關節與可量測動作;中線部位(頸、軀幹)只有單一數值 */
+export const ROM_JOINTS: Record<string, { label: string; midline: boolean; motions: string[] }> = {
+  neck: { label: '頸', midline: true, motions: ['屈曲', '伸直', '左側彎', '右側彎', '左旋轉', '右旋轉'] },
+  trunk: { label: '軀幹', midline: true, motions: ['屈曲', '伸直', '左側彎', '右側彎', '左旋轉', '右旋轉'] },
+  shoulder: { label: '肩', midline: false, motions: ['屈曲', '伸直', '外展', '內收', '外轉', '內轉'] },
+  elbow: { label: '肘', midline: false, motions: ['屈曲', '伸直', '旋前', '旋後'] },
+  wrist: { label: '腕', midline: false, motions: ['屈曲', '伸直', '橈偏', '尺偏'] },
+  hip: { label: '髖', midline: false, motions: ['屈曲', '伸直', '外展', '內收', '外轉', '內轉'] },
+  knee: { label: '膝', midline: false, motions: ['屈曲', '伸直'] },
+  ankle: { label: '踝', midline: false, motions: ['背屈', '蹠屈', '內翻', '外翻'] },
+};
+
+/** 常用 MMT 肌群 */
+export const MMT_MUSCLES = ['肩屈肌', '肩外展肌', '肩外轉肌', '肘屈肌', '肘伸肌', '腕伸肌', '握力', '髖屈肌', '髖伸肌', '髖外展肌', '髖內收肌', '膝伸肌(股四頭肌)', '膝屈肌(膕旁肌)', '踝背屈肌', '踝蹠屈肌'] as const;
+
+/** 疼痛性質常用選項 */
+export const PAIN_QUALITIES = ['痠痛', '刺痛', '鈍痛', '抽痛', '灼熱', '麻', '緊繃', '放射痛'] as const;
+
+/** ROM 列的顯示文字,例:「膝 屈曲(AROM)左 120° 右 95°*」(* 為測量時疼痛) */
+export function romText(r: RomItem): string {
+  const j = ROM_JOINTS[r.joint];
+  const v = (n: number | null): string => (n === null ? '–' : `${n}°`);
+  const vals = j?.midline ? v(r.mid) : `左 ${v(r.left)} 右 ${v(r.right)}`;
+  return `${j?.label ?? r.joint} ${r.motion}(${r.mode === 'A' ? 'AROM' : 'PROM'})${vals}${r.pain ? '(疼痛)' : ''}`;
+}
+
+/** MMT 列的顯示文字,例:「膝伸肌(股四頭肌) 左 5 右 4-」 */
+export function mmtText(m: MmtItem): string {
+  return `${m.muscle} 左 ${m.left ?? '–'} 右 ${m.right ?? '–'}`;
+}
+
+export interface ExamHistoryRow {
+  /** 例:「膝 屈曲(AROM)右」、「膝伸肌(股四頭肌) 左」 */
+  label: string;
+  /** 與 dates 對齊的數值文字;該次未測為 null */
+  values: (string | null)[];
+}
+
+/**
+ * 歷次理學檢查對照表(病歷總覽/列印用):把各次的 ROM、MMT 依「項目 + 側別」整理成一列,欄為日期(舊→新)。
+ * 只整理數值,不做判讀。
+ */
+export function examHistory(visits: { date: string; content: SoapContent }[]): { dates: string[]; rom: ExamHistoryRow[]; mmt: ExamHistoryRow[] } {
+  const used = visits.filter((v) => filledRom(v.content.objective.rom).length + filledMmt(v.content.objective.mmt).length > 0);
+  const dates = used.map((v) => v.date);
+  const romRows = new Map<string, (string | null)[]>();
+  const mmtRows = new Map<string, (string | null)[]>();
+  const put = (map: Map<string, (string | null)[]>, key: string, idx: number, val: string): void => {
+    if (!map.has(key)) map.set(key, dates.map(() => null));
+    (map.get(key) as (string | null)[])[idx] = val;
+  };
+  used.forEach((v, idx) => {
+    for (const r of filledRom(v.content.objective.rom)) {
+      const j = ROM_JOINTS[r.joint];
+      const base = `${j?.label ?? r.joint} ${r.motion}(${r.mode === 'A' ? 'AROM' : 'PROM'})`;
+      const mark = r.pain ? '*' : '';
+      if (j?.midline) {
+        if (r.mid !== null) put(romRows, base, idx, `${r.mid}°${mark}`);
+      } else {
+        if (r.left !== null) put(romRows, `${base}左`, idx, `${r.left}°${mark}`);
+        if (r.right !== null) put(romRows, `${base}右`, idx, `${r.right}°${mark}`);
+      }
+    }
+    for (const m of filledMmt(v.content.objective.mmt)) {
+      if ((m.left ?? '') !== '') put(mmtRows, `${m.muscle} 左`, idx, m.left as string);
+      if ((m.right ?? '') !== '') put(mmtRows, `${m.muscle} 右`, idx, m.right as string);
+    }
+  });
+  const rows = (map: Map<string, (string | null)[]>): ExamHistoryRow[] => [...map.entries()].map(([label, values]) => ({ label, values }));
+  return { dates, rom: rows(romRows), mmt: rows(mmtRows) };
 }

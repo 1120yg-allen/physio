@@ -22,11 +22,11 @@ const money = (n: number): string => `${n.toLocaleString('zh-TW')} 元`;
 
 // ───────────── 收據抬頭(存在這台裝置) ─────────────
 
-interface Issuer { name: string; address: string; phone: string; therapist: string; license: string; tax_id: string }
+export interface Issuer { name: string; address: string; phone: string; therapist: string; license: string; tax_id: string }
 const ISSUER_KEY = 'physio.receiptIssuer';
 const EMPTY_ISSUER: Issuer = { name: '', address: '', phone: '', therapist: '', license: '', tax_id: '' };
 
-function getIssuer(): Issuer {
+export function getIssuer(): Issuer {
   try {
     return { ...EMPTY_ISSUER, ...(JSON.parse(localStorage.getItem(ISSUER_KEY) ?? '{}') as Partial<Issuer>) };
   } catch {

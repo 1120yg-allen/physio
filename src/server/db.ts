@@ -186,6 +186,17 @@ const MIGRATIONS: readonly Migration[] = [
          BEGIN SELECT RAISE(ABORT, '收據開立後不可修改,只能作廢'); END`,
     ],
   },
+  {
+    version: 9,
+    name: '初評資料(intakes):只能新增,不可修改或刪除',
+    sql: [
+      createTableSql('intakes'),
+      'CREATE INDEX IF NOT EXISTS idx_intakes_patient_id ON intakes(patient_id)',
+      `CREATE TRIGGER IF NOT EXISTS trg_intakes_no_delete BEFORE DELETE ON intakes BEGIN SELECT RAISE(ABORT, '此資料依法保存,不可刪除'); END`,
+      // upsert 對既有列會走 UPDATE;內容完全相同的重送在規則層就已略過,這裡任何更新都擋下
+      `CREATE TRIGGER IF NOT EXISTS trg_intakes_no_update BEFORE UPDATE ON intakes BEGIN SELECT RAISE(ABORT, '初評資料不可修改,請新增一筆更新'); END`,
+    ],
+  },
 ];
 
 function toSql(c: ColumnDef, v: unknown): SQLInputValue {

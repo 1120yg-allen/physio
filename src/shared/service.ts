@@ -9,7 +9,7 @@ import { addDays, appointmentsOn, dateOf, makeIso, timeOf } from './schedule';
 import { trendFor } from './trend';
 import { blockedIds, canCorrect, canTransition, ltcMissingFields, nextMonth, monthOf, precheck, type LtcContext, type LtcItem, type PrecheckIssue } from './ltc';
 import type { TableRows } from './schema';
-import type { Appointment, Consent, ConsentKind, ConsentMethod, Encounter, EncounterTrack, Exercise, PayMethod, Receipt, ReceiptKind, Favorite, Goal, LineMessage, LineMessageKind, LtcRecord, Location, Patient, SoapNote, TestDef } from './schema';
+import type { Appointment, Consent, Intake, ConsentKind, ConsentMethod, Encounter, EncounterTrack, Exercise, PayMethod, Receipt, ReceiptKind, Favorite, Goal, LineMessage, LineMessageKind, LtcRecord, Location, Patient, SoapNote, TestDef } from './schema';
 import { emptySoap, parseSoap, pickPreviousEncounter, prefillFromPrevious, serializeSoap, soapMissing, type SoapContent } from './soap';
 import { nowTaipei, todayTaipei, toTaipeiIso } from './time';
 import { monthStats, stampTaxFor, type MonthStats } from './stats';
@@ -592,6 +592,34 @@ export class DataService {
   /** 某類同意目前是否有效(有紀錄且未撤回) */
   async hasConsent(patientId: string, kind: ConsentKind): Promise<boolean> {
     return (await this.listConsents(patientId)).some((c) => c.kind === kind && c.revoked_on === null);
+  }
+
+  // ───────────── 初評/基本病史(規格外新增) ─────────────
+
+  /** 新增一筆初評資料(更新也是新增一筆;最新為準,舊的保留) */
+  async saveIntake(patientId: string, input: Partial<Omit<Intake, 'id' | 'patient_id' | 'created_at' | 'updated_at'>>): Promise<Intake> {
+    const t = this.now();
+    const txt = (v: string | null | undefined): string | null => (v ?? '').trim() || null;
+    const row: Intake = {
+      id: this.newId(), patient_id: patientId, recorded_on: input.recorded_on ?? t.slice(0, 10),
+      diagnoses: { items: (input.diagnoses?.items ?? []).map((d) => ({ code: d.code.trim().toUpperCase(), label: d.label.trim() })).filter((d) => d.code || d.label) },
+      referral_source: txt(input.referral_source), onset: txt(input.onset), problems: txt(input.problems),
+      medical_history: txt(input.medical_history), surgical_history: txt(input.surgical_history), medications: txt(input.medications),
+      allergies: txt(input.allergies), falls: txt(input.falls), assistive_devices: txt(input.assistive_devices),
+      home_environment: txt(input.home_environment), caregiver: txt(input.caregiver), prior_function: txt(input.prior_function),
+      patient_goals: txt(input.patient_goals), other: txt(input.other), created_at: t, updated_at: t,
+    };
+    await acceptRowOrThrow(this.repo, 'intakes', row);
+    return row;
+  }
+
+  /** 歷次初評資料(新→舊) */
+  async listIntakes(patientId: string): Promise<Intake[]> {
+    return (await this.repo.list('intakes')).filter((x) => x.patient_id === patientId).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  async latestIntake(patientId: string): Promise<Intake | null> {
+    return (await this.listIntakes(patientId))[0] ?? null;
   }
 
   // ───────────── 營運統計 ─────────────
