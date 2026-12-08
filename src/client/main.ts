@@ -18,6 +18,8 @@ import { scheduleViews, type ViewCtx } from './schedule';
 import { ltcViews } from './ltcview';
 import { resetImport, viewImport } from './importwizard';
 import { viewOverview, viewPrint } from './record';
+import { viewReport } from './report';
+import { wipeIfRequested } from './demo';
 import { encounterLineCard, patientLineCard, viewLibrary } from './linecard';
 import { httpTransport, runSync, type SyncOutcome } from './sync';
 import { viewConflicts, viewToday } from './today';
@@ -183,6 +185,7 @@ async function render(): Promise<void> {
     if (parts[0] === 'patient' && parts[1] && parts[2] === 'intake') return await viewIntakeForm(viewCtx, parts[1]);
     if (parts[0] === 'patient' && parts[1] && parts[2] === 'overview') return await viewOverview(viewCtx, parts[1]);
     if (parts[0] === 'patient' && parts[1] && parts[2] === 'print') return await viewPrint(viewCtx, parts[1]);
+    if (parts[0] === 'patient' && parts[1] && parts[2] === 'report') return await viewReport(viewCtx, parts[1]);
     if (parts[0] === 'patient' && parts[1] === 'new') return await viewPatientForm(null);
     if (parts[0] === 'patient' && parts[1] && parts[2] === 'edit') return await viewPatientForm(parts[1]);
     if (parts[0] === 'patient' && parts[1]) return await viewPatient(parts[1]);
@@ -427,6 +430,7 @@ async function viewPatient(id: string): Promise<void> {
       h('div', { className: 'row' }, h('span', { className: 'badge' }, TRACK_LABEL[p.track]), p.archived_at ? h('span', { className: 'badge' }, '已結案') : null,
         h('span', { className: 'grow' }),
         h('a', { className: 'btn', href: `#/patient/${p.id}/overview` }, '歷程總覽'),
+        h('a', { className: 'btn', href: `#/patient/${p.id}/report` }, '報告'),
         h('a', { className: 'btn', href: `#/patient/${p.id}/edit` }, '編輯')),
       h('p', { className: 'muted' }, [`生日 ${p.birth_date}`, p.phone, p.address].filter(Boolean).join(' · ')),
       p.emergency_contact ? h('p', { className: 'muted' }, `緊急聯絡人:${p.emergency_contact.name}(${p.emergency_contact.relation}) ${p.emergency_contact.phone}`) : null,
@@ -732,6 +736,7 @@ async function viewEncounter(id: string): Promise<void> {
 // ───────────── 啟動 ─────────────
 
 async function main(): Promise<void> {
+  if (STATIC_MODE) await wipeIfRequested();
   const db = await openPhysioDb();
   repo = new IdbRepo(db);
   svc = new DataService({ repo });

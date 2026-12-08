@@ -178,7 +178,8 @@ export async function viewOverview(ctx: ViewCtx, patientId: string): Promise<voi
   ctx.layout(`${patient.name} 歷程總覽`, [
     h('div', { className: 'row' },
       h('a', { className: 'btn', href: `#/patient/${patientId}` }, '個案頁'),
-      h('a', { className: 'btn primary', href: `#/patient/${patientId}/print` }, '匯出完整病歷(列印/PDF)')),
+      h('a', { className: 'btn primary', href: `#/patient/${patientId}/print` }, '匯出完整病歷(列印/PDF)'),
+      h('a', { className: 'btn', href: `#/patient/${patientId}/report` }, '進度報告/結案摘要')),
     el,
   ], `#/patient/${patientId}`);
   await ctx.refreshStatus();

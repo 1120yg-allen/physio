@@ -5,7 +5,7 @@ import type { Repo } from './repo';
 import { acceptRowOrThrow, assertSignable, Rejection } from './rules';
 import { SEED_EXERCISES, SEED_TESTS } from './seed';
 import type { FamilyInput, TrendPt } from './family';
-import { addDays, appointmentsOn, dateOf, makeIso, timeOf } from './schedule';
+import { addDays, appointmentsOn, dateOf, makeIso, MAX_RECURRING, recurringDates, timeOf } from './schedule';
 import { trendFor } from './trend';
 import { blockedIds, canCorrect, canTransition, ltcMissingFields, nextMonth, monthOf, precheck, type LtcContext, type LtcItem, type PrecheckIssue } from './ltc';
 import type { TableRows } from './schema';
@@ -365,6 +365,20 @@ export class DataService {
     };
     await acceptRowOrThrow(this.repo, 'appointments', row);
     return row;
+  }
+
+  /**
+   * 重複預約(規格外新增,使用者同意):同一時段,依星期幾連續建立多筆行程。
+   * 筆數與時間先檢查,不合就整批不建立。
+   */
+  async createRecurringAppointments(input: Parameters<DataService['createAppointment']>[0] & { weekdays: number[]; weeks: number }): Promise<Appointment[]> {
+    const dates = recurringDates(input.date, input.weekdays, input.weeks);
+    if (dates.length > MAX_RECURRING) throw new DomainError('too_many', `一次最多建立 ${MAX_RECURRING} 筆,目前會建立 ${dates.length} 筆;請減少週數或星期`);
+    if (input.start >= input.end) throw new DomainError('invalid_time', '結束時間需晚於開始時間');
+    const { weekdays: _w, weeks: _n, ...base } = input;
+    const out: Appointment[] = [];
+    for (const date of dates) out.push(await this.createAppointment({ ...base, date }));
+    return out;
   }
 
   /** 修改行程(改期、改地點、指定個案…)。已連結服務紀錄的行程不可改個案。 */

@@ -25,6 +25,24 @@ export function weekdayLabel(date: string): string {
   return `週${WEEKDAY[new Date(`${date}T00:00:00Z`).getUTCDay()]}`;
 }
 
+/** 重複行程最多建立幾筆(避免手誤一次建出上百筆) */
+export const MAX_RECURRING = 60;
+
+/**
+ * 重複預約的日期:從 startDate 起連續 weeks 週內,星期幾符合 weekdays(0=日…6=六)的日期。
+ * weekdays 空白時只回傳 startDate(不重複)。不含早於 startDate 的日期。
+ */
+export function recurringDates(startDate: string, weekdays: number[], weeks: number): string[] {
+  if (weekdays.length === 0) return [startDate];
+  const set = new Set(weekdays);
+  const out: string[] = [];
+  for (let i = 0; i < Math.max(1, weeks) * 7; i++) {
+    const d = addDays(startDate, i);
+    if (set.has(new Date(`${d}T00:00:00Z`).getUTCDay())) out.push(d);
+  }
+  return out;
+}
+
 /** ISO 時間 → 台北日期 YYYY-MM-DD */
 export function dateOf(iso: string): string {
   return toTaipeiIso(new Date(Date.parse(iso))).slice(0, 10);

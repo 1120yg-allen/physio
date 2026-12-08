@@ -6,6 +6,7 @@ import type { AnyRow, Encounter, Patient, SoapNote, TableName } from '../shared/
 import { todayTaipei } from '../shared/time';
 import { h } from './dom';
 import { STATIC_MODE } from './env';
+import { demoCard } from './demo';
 import type { IdbRepo, OutboxItem } from './idb';
 import type { ViewCtx } from './schedule';
 import { soapReadonly } from './soapview';
@@ -114,6 +115,7 @@ export async function viewToday(ctx: ViewCtx, repo: IdbRepo, timing: string | nu
 
   ctx.layout(`今天 ${today.slice(5).replace('-', '/')}`, [
     await healthNotices(repo),
+    await demoCard(ctx),
     await ltcBanner(ctx),
     h('div', { className: 'card' },
       h('div', { className: 'row' },

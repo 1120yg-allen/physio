@@ -1,7 +1,7 @@
 // 排程畫面:日/週檢視、新增/編輯行程、從行程一鍵開啟服務紀錄、同日地址排序提示。
 // 畫面含個案姓名與地址(個資),不寫 log。
 import type { Appointment, Encounter, EncounterTrack, Patient } from '../shared/schema';
-import { addDays, addressOrder, appointmentsOn, dateOf, orderDiffersFromTime, overlappingIds, timeOf, weekDates, weekdayLabel } from '../shared/schedule';
+import { addDays, addressOrder, appointmentsOn, dateOf, MAX_RECURRING, orderDiffersFromTime, recurringDates, overlappingIds, timeOf, weekDates, weekdayLabel } from '../shared/schedule';
 import type { DataService } from '../shared/service';
 import { todayTaipei } from '../shared/time';
 import { DomainError } from '../shared/validate';
@@ -264,6 +264,39 @@ export function scheduleViews(ctx: ViewCtx): {
     const note = h('input', { value: cur?.note ?? '', placeholder: '備註(選填)', lang: 'zh-TW' });
     let locTouched = cur !== null;
 
+    // 重複預約(只有新增時):勾選星期幾 + 連續幾週;不勾就是單次
+    const picked = new Set<number>();
+    const weeksIn = h('input', { type: 'number', min: '1', max: '26', value: '8', inputMode: 'numeric', className: 'weeks' });
+    const repeatInfo = h('p', { className: 'muted' });
+    const repeatDates = (): string[] => recurringDates(dateIn.value, [...picked], Number(weeksIn.value) || 1);
+    const refreshRepeat = (): void => {
+      if (picked.size === 0) { repeatInfo.textContent = '不勾選就是單次行程。'; return; }
+      const ds = repeatDates();
+      const head = ds.slice(0, 6).map((d) => `${d.slice(5)}(${weekdayLabel(d).slice(1)})`).join('、');
+      repeatInfo.textContent = ds.length > MAX_RECURRING
+        ? `會建立 ${ds.length} 筆,超過上限 ${MAX_RECURRING} 筆,請減少週數。`
+        : `將建立 ${ds.length} 筆:${head}${ds.length > 6 ? `… 到 ${ds[ds.length - 1]}` : ''}`;
+    };
+    const dayBtns = [1, 2, 3, 4, 5, 6, 0].map((d) => {
+      const b = h('button', { type: 'button', ariaPressed: 'false' }, ['日', '一', '二', '三', '四', '五', '六'][d] as string);
+      b.addEventListener('click', () => {
+        if (picked.has(d)) picked.delete(d); else picked.add(d);
+        b.classList.toggle('on', picked.has(d));
+        b.setAttribute('aria-pressed', String(picked.has(d)));
+        refreshRepeat();
+      });
+      return b;
+    });
+    weeksIn.addEventListener('input', refreshRepeat);
+    dateIn.addEventListener('change', refreshRepeat);
+    refreshRepeat();
+    const repeatCard = cur ? null : h('details', { className: 'repeat' },
+      h('summary', null, '重複預約(每週固定時段)'),
+      h('label', { className: 'f' }, '每週的哪幾天'),
+      h('div', { className: 'seg days', role: 'group', ariaLabel: '重複的星期' }, ...dayBtns),
+      h('div', { className: 'row' }, h('span', null, '連續'), weeksIn, h('span', null, '週(從上面的日期起算)')),
+      repeatInfo);
+
     loc.addEventListener('input', () => (locTouched = true));
     patientSel.addEventListener('change', () => {
       const p = patients.find((x) => x.id === patientSel.value);
@@ -280,6 +313,12 @@ export function scheduleViews(ctx: ViewCtx): {
           await svc.updateAppointment(cur.id, { ...base, ...(locked ? {} : { patient_id: patientSel.value || null }) });
         } else {
           if (!patientSel.value) throw new DomainError('required', '請選擇個案');
+          if (picked.size > 0) {
+            const made = await svc.createRecurringAppointments({ ...base, patient_id: patientSel.value, weekdays: [...picked], weeks: Number(weeksIn.value) || 1 });
+            void ctx.doSync();
+            location.hash = `#/schedule/week/${made[0]?.start_at.slice(0, 10) ?? dateIn.value}`;
+            return;
+          }
           await svc.createAppointment({ ...base, patient_id: patientSel.value });
         }
         void ctx.doSync();
@@ -296,7 +335,7 @@ export function scheduleViews(ctx: ViewCtx): {
         f('個案', patientSel),
         h('div', { className: 'grid2' }, f('日期', dateIn), f('軌別', trackSel)),
         h('div', { className: 'grid2' }, f('開始', startIn), f('結束', endIn)),
-        f('地址', loc), f('備註', note), msg,
+        f('地址', loc), f('備註', note), repeatCard, msg,
         h('div', { className: 'row' }, h('button', { className: 'primary grow', onclick: () => void save() }, '儲存'), h('a', { className: 'btn', href: `#/schedule/day/${cur ? dateOf(cur.start_at) : date}` }, '取消')),
       ),
     ], `#/schedule/day/${cur ? dateOf(cur.start_at) : date}`);

@@ -216,3 +216,12 @@ table.exam td:first-child { white-space: normal; }
 .dxline { white-space: pre-line; margin-top: 6px; }
 @media print { .tblwrap { overflow: visible; } }
 .seg button { white-space: nowrap; }
+
+/* 重複預約 */
+details.repeat { margin: 12px 0; padding: 8px 12px; border: 1px solid var(--line, #d6dde3); border-radius: 10px; }
+details.repeat summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
+.seg.days { flex-wrap: nowrap; gap: 4px; }
+.seg.days button { flex: 1 1 0; min-width: 0; padding: 4px 0; }
+details.repeat .row { flex-wrap: nowrap; align-items: center; gap: 6px; }
+input.weeks { width: 5em; }
+.prewrap { white-space: pre-wrap; }
