@@ -263,7 +263,7 @@ export async function viewReceipt(ctx: ViewCtx, id: string): Promise<void> {
 
 // ───────────── 統計 ─────────────
 
-function downloadCsv(name: string, rows: (string | number)[][]): void {
+export function downloadCsv(name: string, rows: (string | number)[][]): void {
   const esc = (v: string | number): string => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   const blob = new Blob(['﻿', rows.map((r) => r.map(esc).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = h('a', { href: URL.createObjectURL(blob), download: name });
@@ -280,6 +280,8 @@ export async function viewStats(ctx: ViewCtx, monthArg: string | null): Promise<
   const cur = (await ctx.svc.statistics([month]))[0];
   const patients = new Map((await ctx.svc.searchPatients('', true)).map((p) => [p.id, p]));
   const receipts = (await ctx.svc.listReceipts()).filter((r) => r.issued_on.startsWith(month));
+  const tripRows = (await ctx.svc.listTrips(`${month}-01`, `${month}-31`));
+  const trip = { km: Math.round(tripRows.reduce((a, t) => a + t.km, 0) * 10) / 10, cost: tripRows.reduce((a, t) => a + t.cost, 0) };
 
   const exportCsv = (): void => downloadCsv(`收費明細-${month}.csv`, [
     ['開立日期', '類型', '編號', '個案', '繳款人', '金額', '印花稅', '付款方式', '狀態', '作廢原因'],
@@ -300,6 +302,7 @@ export async function viewStats(ctx: ViewCtx, monthArg: string | null): Promise<
         tile('服務個案', String(cur.patients), `新建檔 ${cur.newPatients}`),
         tile('自費收入', money(cur.income), `${cur.receipts} 張${cur.voided ? `・作廢 ${cur.voided}` : ''}`),
         tile('印花稅', money(cur.stampTax)),
+        trip ? h('a', { className: 'tile', href: `#/trips/${month}` }, h('div', { className: 'muted' }, '交通里程'), h('div', { className: 'tile-v' }, `${trip.km} 公里`), h('div', { className: 'muted' }, `費用 ${money(trip.cost)}`)) : null,
       ) : null,
       cur && cur.drafts > 0 ? h('p', { className: 'warn-text' }, `本月還有 ${cur.drafts} 筆紀錄未簽章,未簽章的不算入人次。`) : null,
       h('p', { className: 'muted' }, '人次只算已簽章的紀錄;更正版本只算一次。收入只算本系統登記的自費收據/發票,不含長照給付。')),

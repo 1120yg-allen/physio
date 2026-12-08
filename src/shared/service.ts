@@ -3,13 +3,14 @@
 // 本檔函式處理的皆為特種個資(個案健康資料),不得將參數或回傳值寫入 log。
 import type { Repo } from './repo';
 import { acceptRowOrThrow, assertSignable, Rejection } from './rules';
-import { SEED_EXERCISES, SEED_TESTS } from './seed';
+import { SEED_EXERCISES, SEED_PHRASES, SEED_TESTS } from './seed';
+import { dueItems, type DueItem } from './due';
 import type { FamilyInput, TrendPt } from './family';
 import { addDays, appointmentsOn, dateOf, makeIso, MAX_RECURRING, recurringDates, timeOf } from './schedule';
 import { trendFor } from './trend';
 import { blockedIds, canCorrect, canTransition, ltcMissingFields, nextMonth, monthOf, precheck, type LtcContext, type LtcItem, type PrecheckIssue } from './ltc';
 import type { TableRows } from './schema';
-import type { Appointment, Consent, Intake, ConsentKind, ConsentMethod, Encounter, EncounterTrack, Exercise, PayMethod, Receipt, ReceiptKind, Favorite, Goal, LineMessage, LineMessageKind, LtcRecord, Location, Patient, SoapNote, TestDef } from './schema';
+import type { Appointment, Consent, Intake, Phrase, Trip, TripMode, ConsentKind, ConsentMethod, Encounter, EncounterTrack, Exercise, PayMethod, Receipt, ReceiptKind, Favorite, Goal, LineMessage, LineMessageKind, LtcRecord, Location, Patient, SoapNote, TestDef } from './schema';
 import { emptySoap, parseSoap, pickPreviousEncounter, prefillFromPrevious, serializeSoap, soapMissing, type SoapContent } from './soap';
 import { nowTaipei, todayTaipei, toTaipeiIso } from './time';
 import { monthStats, stampTaxFor, type MonthStats } from './stats';
@@ -845,6 +846,72 @@ export class DataService {
   async seedDictionaries(): Promise<void> {
     for (const t of SEED_TESTS) if (!(await this.repo.get('tests', t.id))) await acceptRowOrThrow(this.repo, 'tests', t);
     for (const e of SEED_EXERCISES) if (!(await this.repo.get('exercises', e.id))) await acceptRowOrThrow(this.repo, 'exercises', e);
+    for (const p of SEED_PHRASES) if (!(await this.repo.get('phrases', p.id))) await acceptRowOrThrow(this.repo, 'phrases', p);
+  }
+
+  // ───────────── SOAP 常用句(規格外新增)─────────────
+
+  /** 某欄位(或全部)未刪除的常用句,依排序 */
+  async listPhrases(field?: string): Promise<Phrase[]> {
+    return (await this.repo.list('phrases'))
+      .filter((p) => !p.deleted && (field === undefined || p.field === field))
+      .sort((a, b) => a.field.localeCompare(b.field) || a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at));
+  }
+
+  /** 新增常用句;同欄位已有相同文字就直接回傳既有的 */
+  async addPhrase(field: string, text: string): Promise<Phrase> {
+    const t0 = text.trim();
+    if (!t0) throw new DomainError('required', '常用句不可空白');
+    if (t0.length > 200) throw new DomainError('too_long', '常用句請在 200 字以內');
+    const same = (await this.listPhrases(field)).find((p) => p.text === t0);
+    if (same) return same;
+    const t = this.now();
+    const row: Phrase = { id: this.newId(), field, text: t0, sort_order: (await this.listPhrases(field)).length, deleted: false, created_at: t, updated_at: t };
+    await acceptRowOrThrow(this.repo, 'phrases', row);
+    return row;
+  }
+
+  async deletePhrase(id: string): Promise<void> {
+    const cur = await this.repo.get('phrases', id);
+    if (!cur || cur.deleted) return;
+    await acceptRowOrThrow(this.repo, 'phrases', { ...cur, deleted: true, updated_at: this.laterThan(cur.updated_at) });
+  }
+
+  /** 到期提醒(行政期限):診斷證明、目標期限、長照計畫/合約/人員資格 */
+  async dueReminders(today: string): Promise<DueItem[]> {
+    return dueItems(today, {
+      patients: await this.repo.list('patients'),
+      goals: await this.repo.list('goals'),
+      plans: await this.repo.list('ltc_plans'),
+      contracts: await this.repo.list('ltc_contracts'),
+      staff: await this.repo.list('ltc_staff'),
+    });
+  }
+
+  // ───────────── 交通里程(規格外新增)─────────────
+
+  async addTrip(input: { trip_date: string; km: number; cost: number; mode: TripMode; note?: string | null }): Promise<Trip> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.trip_date)) throw new DomainError('invalid_date', '請填寫日期');
+    if (!Number.isFinite(input.km) || input.km < 0) throw new DomainError('invalid', '里程請填 0 以上的數字');
+    if (!Number.isInteger(input.cost) || input.cost < 0) throw new DomainError('invalid', '費用請填 0 以上的整數');
+    if (input.km === 0 && input.cost === 0) throw new DomainError('required', '請填寫里程或費用');
+    const t = this.now();
+    const row: Trip = { id: this.newId(), trip_date: input.trip_date, km: Math.round(input.km * 10) / 10, cost: input.cost, mode: input.mode, note: input.note?.trim() || null, deleted: false, created_at: t, updated_at: t };
+    await acceptRowOrThrow(this.repo, 'trips', row);
+    return row;
+  }
+
+  async deleteTrip(id: string): Promise<void> {
+    const cur = await this.repo.get('trips', id);
+    if (!cur || cur.deleted) return;
+    await acceptRowOrThrow(this.repo, 'trips', { ...cur, deleted: true, updated_at: this.laterThan(cur.updated_at) });
+  }
+
+  /** 期間內(含頭尾)未刪除的里程紀錄,依日期 */
+  async listTrips(from: string, to: string): Promise<Trip[]> {
+    return (await this.repo.list('trips'))
+      .filter((x) => !x.deleted && x.trip_date >= from && x.trip_date <= to)
+      .sort((a, b) => a.trip_date.localeCompare(b.trip_date) || a.created_at.localeCompare(b.created_at));
   }
 
   listTests(): Promise<TestDef[]> {

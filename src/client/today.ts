@@ -7,6 +7,7 @@ import { todayTaipei } from '../shared/time';
 import { h } from './dom';
 import { STATIC_MODE } from './env';
 import { demoCard } from './demo';
+import { dueCard, tripTodayCard } from './trips';
 import type { IdbRepo, OutboxItem } from './idb';
 import type { ViewCtx } from './schedule';
 import { soapReadonly } from './soapview';
@@ -117,6 +118,7 @@ export async function viewToday(ctx: ViewCtx, repo: IdbRepo, timing: string | nu
     await healthNotices(repo),
     await demoCard(ctx),
     await ltcBanner(ctx),
+    await dueCard(ctx),
     h('div', { className: 'card' },
       h('div', { className: 'row' },
         h('h2', { className: 'grow' }, `今日行程(${appointments.length})`),
@@ -130,6 +132,7 @@ export async function viewToday(ctx: ViewCtx, repo: IdbRepo, timing: string | nu
         ? h('p', { className: 'muted' }, '全部都簽章了。')
         : h('p', { className: 'muted' }, '紀錄要簽章才會鎖定。超過當天未簽的會標示天數,請盡早完成。'),
       ...draftRows),
+    await tripTodayCard(ctx),
     h('div', { className: 'row' },
       h('a', { className: 'btn primary grow', href: '#/patient/new' }, '＋ 新增個案'),
       h('a', { className: 'btn grow', href: '#/patients' }, '找個案'),

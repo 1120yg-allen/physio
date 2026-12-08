@@ -3,7 +3,7 @@
 //
 // ⚠ 常模與切點為文獻參考值,由 AI 依公開文獻整理,尚未經臨床審閱;
 //   使用前請治療師逐項核對來源,並可在字典表中自行修改。系統只呈現數字,不做異常判定。
-import type { Exercise, TestDef } from './schema';
+import type { Exercise, Phrase, TestDef } from './schema';
 
 const T = '2026-01-01T00:00:00.000+08:00';
 
@@ -94,3 +94,29 @@ export const SEED_EXERCISES: Exercise[] = [
   ex('ex-edu-posture', '姿勢與活動調整衛教', 'education', null, null, null),
   ex('ex-edu-fall', '居家環境安全衛教', 'education', null, null, null),
 ];
+
+// ── SOAP 常用句預設內容(規格外新增,使用者同意)──
+// 只是起手範例,治療師可自行刪改;id 固定,多台裝置植入結果相同。
+/** 支援常用句的欄位與顯示名稱 */
+export const PHRASE_FIELDS: Record<string, string> = {
+  chief_complaint: '主訴',
+  gait: '步態',
+  balance: '平衡',
+  clinical_reasoning: '臨床推理',
+  next_focus: '下次治療重點',
+  frequency_change: '頻率調整',
+  referral: '轉介/照會',
+};
+
+const SEED_PHRASE_TEXT: Record<string, string[]> = {
+  chief_complaint: ['上下樓梯疼痛', '起身時疼痛', '久站後疼痛加劇', '夜間痛影響睡眠', '走路容易累', '這週疼痛較減輕'],
+  gait: ['使用四腳拐', '使用助行器', '減痛步態', '步幅縮短', '需一人輕扶'],
+  balance: ['雙腳站立穩定', '單腳站不到 5 秒', '轉身需扶物', '閉眼站立搖晃'],
+  clinical_reasoning: ['疼痛下降,功能逐步進步', '肌力不足影響轉位', '居家運動配合度佳', '居家運動配合度不佳'],
+  next_focus: ['加強下肢肌力', '平衡與防跌訓練', '上下樓梯訓練', '戶外行走耐力', '調整居家運動'],
+  frequency_change: ['維持每週一次', '改為每週兩次', '改為兩週一次'],
+  referral: ['建議回診骨科評估', '建議回診復健科'],
+};
+
+export const SEED_PHRASES: Phrase[] = Object.entries(SEED_PHRASE_TEXT).flatMap(([field, list]) =>
+  list.map((text, i) => ({ id: `phr-${field}-${i + 1}`, field, text, sort_order: i, deleted: false, created_at: T, updated_at: T })));

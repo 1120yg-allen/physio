@@ -348,6 +348,40 @@ export interface Intake {
   updated_at: string;
 }
 
+/**
+ * SOAP 常用句(規格外新增,使用者同意):治療師自己的片語庫,依欄位分類。
+ * 不含個案資料;刪除以 deleted 標記(同步協定不支援刪除)。
+ */
+export interface Phrase {
+  id: string;
+  /** 欄位代碼,例 chief_complaint、gait、clinical_reasoning */
+  field: string;
+  text: string;
+  sort_order: number;
+  deleted: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TripMode = 'scooter' | 'car' | 'transit' | 'other';
+
+/**
+ * 交通里程紀錄(規格外新增,使用者同意):每趟或每天一筆,供月統計與報稅參考。
+ * 不含個案資料;刪除以 deleted 標記。
+ */
+export interface Trip {
+  id: string;
+  trip_date: string;
+  km: number;
+  /** 費用(元):油資、停車、車資等 */
+  cost: number;
+  mode: TripMode;
+  note: string | null;
+  deleted: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TableRows {
   patients: Patient;
   encounters: Encounter;
@@ -367,6 +401,8 @@ export interface TableRows {
   receipts: Receipt;
   consents: Consent;
   intakes: Intake;
+  phrases: Phrase;
+  trips: Trip;
 }
 
 export type TableName = keyof TableRows;
@@ -670,6 +706,31 @@ export const TABLES: readonly TableDef[] = [
       { name: 'prior_function', type: 'text' },
       { name: 'patient_goals', type: 'text' },
       { name: 'other', type: 'text' },
+      ...ts,
+    ],
+  },
+  {
+    name: 'phrases',
+    columns: [
+      { name: 'id', type: 'text', required: true },
+      { name: 'field', type: 'text', required: true },
+      { name: 'text', type: 'text', required: true },
+      { name: 'sort_order', type: 'integer', required: true },
+      { name: 'deleted', type: 'bool', required: true },
+      ...ts,
+    ],
+  },
+  {
+    name: 'trips',
+    indexes: ['trip_date'],
+    columns: [
+      { name: 'id', type: 'text', required: true },
+      { name: 'trip_date', type: 'text', required: true },
+      { name: 'km', type: 'real', required: true, min: 0, max: 2000 },
+      { name: 'cost', type: 'integer', required: true, min: 0, max: 1000000 },
+      { name: 'mode', type: 'text', required: true, enum: ['scooter', 'car', 'transit', 'other'] },
+      { name: 'note', type: 'text' },
+      { name: 'deleted', type: 'bool', required: true },
       ...ts,
     ],
   },

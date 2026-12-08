@@ -225,3 +225,10 @@ details.repeat summary { cursor: pointer; font-weight: 600; min-height: 36px; di
 details.repeat .row { flex-wrap: nowrap; align-items: center; gap: 6px; }
 input.weeks { width: 5em; }
 .prewrap { white-space: pre-wrap; }
+/* SOAP 常用句 */
+.phrases { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 2px; scrollbar-width: thin; }
+.phrases.wrap { flex-wrap: wrap; overflow-x: visible; }
+.chip { flex: none; min-height: 34px; padding: 2px 12px; border-radius: 17px; border: 1px solid var(--line); background: var(--bg); font-size: 15px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.chip.add { color: var(--sub); border-style: dashed; background: transparent; }
+.chip-x { min-height: 28px; min-width: 28px; padding: 0; border: none; background: transparent; color: var(--sub); }
+button.mini { min-height: 36px; padding: 2px 12px; font-size: 15px; }

@@ -89,3 +89,73 @@ describe('示範資料', () => {
     r.close();
   });
 });
+
+describe('SOAP 常用句', () => {
+  it('預設片語、新增(去重)、刪除', async () => {
+    const r = newSqlite();
+    const svc = newService(r.repo);
+    await svc.seedDictionaries();
+    const base = await svc.listPhrases('gait');
+    expect(base.length).toBeGreaterThan(0);
+    const p = await svc.addPhrase('gait', '  需扶牆行走 ');
+    expect(p.text).toBe('需扶牆行走');
+    expect((await svc.addPhrase('gait', '需扶牆行走')).id).toBe(p.id);
+    await expect(svc.addPhrase('gait', '   ')).rejects.toThrow(/空白/);
+    await svc.deletePhrase(p.id);
+    expect((await svc.listPhrases('gait')).map((x) => x.id)).not.toContain(p.id);
+    // 重新植入預設不會把刪掉的預設片語救回來
+    await svc.deletePhrase(base[0]!.id);
+    await svc.seedDictionaries();
+    expect((await svc.listPhrases('gait')).map((x) => x.id)).not.toContain(base[0]!.id);
+    r.close();
+  });
+
+  it('帶入片語:空白直接填、已有內容用逗號接、不重複', async () => {
+    const { appendPhrase } = await import('../src/client/phrases');
+    expect(appendPhrase('', '使用四腳拐')).toBe('使用四腳拐');
+    expect(appendPhrase('步幅縮短', '使用四腳拐')).toBe('步幅縮短,使用四腳拐');
+    expect(appendPhrase('步幅縮短,', '使用四腳拐')).toBe('步幅縮短,使用四腳拐');
+    expect(appendPhrase('使用四腳拐', '使用四腳拐')).toBe('使用四腳拐');
+  });
+});
+
+describe('交通里程', () => {
+  for (const make of [newSqlite, newIdb]) {
+    it(`新增、查詢、刪除(${make.name})`, async () => {
+      const r = await make();
+      const svc = newService(r.repo);
+      await svc.addTrip({ trip_date: '2026-12-01', km: 12.34, cost: 60, mode: 'scooter' });
+      const t2 = await svc.addTrip({ trip_date: '2026-12-02', km: 8, cost: 0, mode: 'car', note: ' 下午 2 家 ' });
+      await svc.addTrip({ trip_date: '2026-11-30', km: 5, cost: 0, mode: 'scooter' });
+      const dec = await svc.listTrips('2026-12-01', '2026-12-31');
+      expect(dec.map((t) => t.km)).toEqual([12.3, 8]);
+      expect(dec[1]!.note).toBe('下午 2 家');
+      await expect(svc.addTrip({ trip_date: '2026-12-03', km: 0, cost: 0, mode: 'car' })).rejects.toThrow(/里程或費用/);
+      await expect(svc.addTrip({ trip_date: '2026-12-03', km: -1, cost: 0, mode: 'car' })).rejects.toThrow();
+      await svc.deleteTrip(t2.id);
+      expect(await svc.listTrips('2026-12-01', '2026-12-31')).toHaveLength(1);
+      r.close();
+    });
+  }
+});
+
+describe('到期提醒', () => {
+  it('只列期限內與過期 60 天內,已結案不列,依急迫排序', async () => {
+    const { dueItems, dueText } = await import('../src/shared/due');
+    const ts = { created_at: '2026-01-01T00:00:00+08:00', updated_at: '2026-01-01T00:00:00+08:00' };
+    const pat = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, birth_date: '1950-01-01', gender: null, track: 'self_pay', referral_required: true, referral_doc: null, archived_at: null, ...extra, ...ts }) as never;
+    const items = dueItems('2026-12-08', {
+      patients: [
+        pat('甲', { referral_doc: { institution: 'A', physician: 'B', issued_on: '2026-06-01', valid_until: '2026-12-15' } }),
+        pat('乙', { referral_doc: { institution: 'A', physician: 'B', issued_on: '2026-06-01', valid_until: '2027-03-01' } }),
+        pat('丙', { archived_at: '2026-11-01T00:00:00+08:00', referral_doc: { institution: 'A', physician: 'B', issued_on: '2026-06-01', valid_until: '2026-12-09' } }),
+      ],
+      goals: [{ id: 'g', patient_id: '甲', description: 'TUG<12', baseline_value: null, target_value: null, deadline: '2026-12-05', test_id: null, ...ts }],
+      plans: [{ id: 'pl', patient_id: '乙', start_date: '2026-01-01', end_date: '2026-12-31', status: 'active', closed_at: null, fa400_done_at: null, note: null, ...ts }],
+      contracts: [{ id: 'c', name: '特約', start_date: '2026-01-01', end_date: '2027-12-31', ...ts }],
+      staff: [{ id: 's', name: '治療師', profession: 'PT', ltc_level: 2, valid_from: '2020-01-01', valid_to: '2026-12-20', ...ts }],
+    });
+    expect(items.map((d) => [d.kind, d.days])).toEqual([['goal', -3], ['referral', 7], ['staff', 12], ['plan', 23]]);
+    expect([dueText(-3), dueText(0), dueText(7)]).toEqual(['已過期 3 天', '今天到期', '剩 7 天']);
+  });
+});

@@ -197,6 +197,15 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE TRIGGER IF NOT EXISTS trg_intakes_no_update BEFORE UPDATE ON intakes BEGIN SELECT RAISE(ABORT, '初評資料不可修改,請新增一筆更新'); END`,
     ],
   },
+  {
+    version: 10,
+    name: 'SOAP 常用句(phrases)與交通里程(trips):一般可編輯資料,刪除以 deleted 標記',
+    sql: [
+      createTableSql('phrases'),
+      createTableSql('trips'),
+      'CREATE INDEX IF NOT EXISTS idx_trips_trip_date ON trips(trip_date)',
+    ],
+  },
 ];
 
 function toSql(c: ColumnDef, v: unknown): SQLInputValue {

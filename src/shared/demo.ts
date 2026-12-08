@@ -100,7 +100,7 @@ export async function loadDemoData(svc: DataService, today: string): Promise<voi
   });
   await svc.createConsent({ patient_id: a.id, kind: 'privacy', signer_name: '陳大同', signer_relation: '本人', signed_on: addDays(today, -35), method: 'paper' });
   await svc.createGoal({ patient_id: a.id, description: 'TUG 縮短到 12 秒以內', baseline_value: 18, target_value: 12, test_id: 'test-tug', deadline: addDays(today, 30) });
-  await svc.createGoal({ patient_id: a.id, description: '30 秒坐站達 12 次', baseline_value: 6, target_value: 12, test_id: 'test-30scs', deadline: addDays(today, 30) });
+  await svc.createGoal({ patient_id: a.id, description: '30 秒坐站達 12 次', baseline_value: 6, target_value: 12, test_id: 'test-30scs', deadline: addDays(today, 10) });
 
   const n = 5;
   for (let i = 0; i < n; i++) {
@@ -108,6 +108,7 @@ export async function loadDemoData(svc: DataService, today: string): Promise<voi
     const { encounter } = await svc.startVisit({ patient_id: a.id, service_date: date, start_time: '10:00', end_time: '10:50', location: 'home' });
     await svc.saveSoapNote(encounter.id, serializeSoap(kneeSoap(i, n, date)));
     const signed = await svc.signEncounter(encounter.id);
+    await svc.addTrip({ trip_date: date, km: 14.5, cost: 0, mode: 'scooter', note: '示範' });
     await svc.createReceipt({ patient_id: a.id, encounter_id: signed.id, kind: 'receipt', issued_on: date, lines: [{ desc: '居家物理治療(50 分鐘)', amount: 1800 }, { desc: '交通費', amount: 200 }], method: i % 2 ? 'transfer' : 'cash' });
   }
   await svc.createRecurringAppointments({ patient_id: a.id, track: 'self_pay', date: addDays(today, 1), start: '10:00', end: '10:50', weekdays: [2, 4], weeks: 4 });

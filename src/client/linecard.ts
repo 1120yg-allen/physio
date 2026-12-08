@@ -311,7 +311,7 @@ export async function viewLibrary(ctx: ViewCtx): Promise<void> {
   );
 
   ctx.layout('動作庫', [
-    h('div', { className: 'row' }, h('div', { className: 'grow' }, search)),
+    h('div', { className: 'row' }, h('div', { className: 'grow' }, search), h('a', { className: 'btn', href: '#/phrases' }, 'SOAP 常用句')),
     catChips,
     addCard,
     h('p', { className: 'muted' }, '可為動作貼上示範影片網址(例如 YouTube 不公開連結),推送居家運動時會一併附上。'),

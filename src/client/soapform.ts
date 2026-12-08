@@ -1,13 +1,14 @@
 // SOAP 表單(快速/完整共用同一份資料結構,差別只在顯示多少欄位)。
 // 處理特種個資,不寫 log。文字欄位皆為一般 input/textarea,可直接使用 iOS 鍵盤的裝置端聽寫(C1)。
 import { referenceFor } from '../shared/norms';
-import type { Encounter, Exercise, Goal, Patient, TestDef } from '../shared/schema';
+import type { Encounter, Exercise, Goal, Patient, Phrase, TestDef } from '../shared/schema';
 import type { DataService } from '../shared/service';
 import { emptyDose, filledMmt, filledRom, MMT_GRADES, MMT_MUSCLES, PAIN_QUALITIES, ROM_JOINTS, type Dose, type HepItem, type Intervention, type InterventionCategory, type MmtItem, type Observation, type RiskFlag, type RomItem, type SoapContent, type Trend } from '../shared/soap';
 import { goalPct } from '../shared/trend';
 import { nowTaipei } from '../shared/time';
 import { allRegions, bodyMap, regionLabel } from './bodymap';
 import { h } from './dom';
+import { phraseBox } from './phrases';
 
 export type FormMode = 'quick' | 'full';
 
@@ -26,6 +27,8 @@ export interface SoapFormCtx {
   goalLatest: Map<string, number | null>;
   favTests: string[];
   favExercises: string[];
+  /** SOAP 常用句(全部欄位) */
+  phrases: Phrase[];
   onSaveState: (s: 'saving' | 'saved' | 'error', msg?: string) => void;
 }
 
@@ -70,6 +73,7 @@ function numInput(value: number | null, onInput: (v: number | null) => void, pla
 }
 
 export function soapForm(ctx: SoapFormCtx): SoapForm {
+  const ph = (field: string, el: HTMLInputElement | HTMLTextAreaElement): HTMLElement => phraseBox(ctx.svc, ctx.phrases, field, el);
   const c: SoapContent = structuredClone(ctx.initial);
   const full = ctx.mode === 'full';
   const root = h('div');
@@ -207,7 +211,7 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
     };
 
     return section('S', '主觀', 
-      field('主訴(可按鍵盤麥克風語音輸入一句話)', text(s.chief_complaint, (v) => { s.chief_complaint = v; dirty(); }, '例:右膝爬樓梯還是會痛')),
+      field('主訴(可按鍵盤麥克風語音輸入一句話)', ph('chief_complaint', text(s.chief_complaint, (v) => { s.chief_complaint = v; dirty(); }, '例:右膝爬樓梯還是會痛'))),
       field('NPRS 疼痛(0–10)', h('div', { className: 'nprs' }, slider, out, clear)),
       painSites(),
       painDetail(),
@@ -397,8 +401,8 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
       ...o.rom.map(romRow), jointSel,
       h('label', { className: 'f' }, '徒手肌力(MMT 0–5)'),
       ...o.mmt.map(mmtRow), muscleSel,
-      field('步態', text(o.gait, (v) => { o.gait = v; dirty(); }, '例:右側減痛步態、步幅縮短,使用四腳拐')),
-      field('平衡', text(o.balance, (v) => { o.balance = v; dirty(); }, '例:閉眼站立 5 秒搖晃,需扶物轉身')),
+      field('步態', ph('gait', text(o.gait, (v) => { o.gait = v; dirty(); }, '例:右側減痛步態、步幅縮短,使用四腳拐'))),
+      field('平衡', ph('balance', text(o.balance, (v) => { o.balance = v; dirty(); }, '例:閉眼站立 5 秒搖晃,需扶物轉身'))),
     ];
     if (full) return h('div', null, ...body);
     const n = filledRom(o.rom).length + filledMmt(o.mmt).length;
@@ -438,7 +442,7 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
         return b;
       }))),
       goalLines.length ? field('目標進度(依測驗數值自動計算)', ...goalLines) : null,
-      field('臨床推理', full ? area(a.clinical_reasoning, (v) => { a.clinical_reasoning = v; dirty(); }) : text(a.clinical_reasoning, (v) => { a.clinical_reasoning = v; dirty(); }, '一句話即可')),
+      field('臨床推理', ph('clinical_reasoning', full ? area(a.clinical_reasoning, (v) => { a.clinical_reasoning = v; dirty(); }) : text(a.clinical_reasoning, (v) => { a.clinical_reasoning = v; dirty(); }, '一句話即可'))),
       full
         ? field('風險標記(治療師自行勾選)', h('div', { className: 'chips' }, (Object.keys(RISK_LABEL) as RiskFlag[]).map((r) => {
             const b = h('button', { type: 'button', className: `chip${a.risk_flags.includes(r) ? ' on' : ''}` }, RISK_LABEL[r]);
@@ -464,13 +468,13 @@ export function soapForm(ctx: SoapFormCtx): SoapForm {
   function secP(): HTMLElement {
     const p = c.plan;
     return section('P', '計畫',
-      field('下次治療重點', text(p.next_focus, (v) => { p.next_focus = v; dirty(); }, '一句話即可')),
+      field('下次治療重點', ph('next_focus', text(p.next_focus, (v) => { p.next_focus = v; dirty(); }, '一句話即可'))),
       h('label', { className: 'f' }, '居家運動處方(HEP)'),
       p.hep.length === 0 ? h('p', { className: 'muted' }, '尚未開立。') : null,
       ...p.hep.map(hepRow),
       exercisePicker((e) => { p.hep.push({ item_id: e.id, dose: doseOf(e), video_ref: e.video_ref }); redraw(); }, 'exercise'),
-      full ? field('頻率調整', text(p.frequency_change, (v) => { p.frequency_change = v; dirty(); }, '例:改為每週兩次')) : null,
-      full ? field('轉介/照會', area(p.referral, (v) => { p.referral = v; dirty(); })) : null,
+      full ? field('頻率調整', ph('frequency_change', text(p.frequency_change, (v) => { p.frequency_change = v; dirty(); }, '例:改為每週兩次'))) : null,
+      full ? field('轉介/照會', ph('referral', area(p.referral, (v) => { p.referral = v; dirty(); }))) : null,
     );
   }
 

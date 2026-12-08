@@ -20,6 +20,8 @@ import { resetImport, viewImport } from './importwizard';
 import { viewOverview, viewPrint } from './record';
 import { viewReport } from './report';
 import { wipeIfRequested } from './demo';
+import { viewTrips } from './trips';
+import { viewPhrases } from './phrases';
 import { encounterLineCard, patientLineCard, viewLibrary } from './linecard';
 import { httpTransport, runSync, type SyncOutcome } from './sync';
 import { viewConflicts, viewToday } from './today';
@@ -177,6 +179,8 @@ async function render(): Promise<void> {
     }
     if (parts[0] === 'backup') return await backupView(viewCtx, repo);
     if (parts[0] === 'library') return await viewLibrary(viewCtx);
+    if (parts[0] === 'trips') return await viewTrips(viewCtx, parts[1] ?? null);
+    if (parts[0] === 'phrases') return await viewPhrases(viewCtx);
     if (parts[0] === 'schedule') {
       if (parts[1] === 'new') return await sched.viewAppointmentForm(null, parts[2] ?? todayTaipei());
       if (parts[1] === 'edit' && parts[2]) return await sched.viewAppointmentForm(parts[2], todayTaipei());
@@ -662,6 +666,7 @@ async function viewEncounter(id: string): Promise<void> {
     tests, exercises, goals, goalLatest,
     favTests: (await svc.listFavorites('test')).map((f) => f.ref_id),
     favExercises: (await svc.listFavorites('exercise')).map((f) => f.ref_id),
+    phrases: await svc.listPhrases(),
     onSaveState: (st, m) => {
       saveState.textContent = st === 'saving' ? '儲存中…' : st === 'saved' ? '已自動儲存(本機)' : `儲存失敗:${m ?? ''}`;
       saveState.style.color = st === 'error' ? 'var(--danger)' : '';
