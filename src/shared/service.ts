@@ -14,6 +14,7 @@ import type { Appointment, Consent, Intake, Phrase, Trip, TripMode, ConsentKind,
 import { emptySoap, parseSoap, pickPreviousEncounter, prefillFromPrevious, serializeSoap, soapMissing, type SoapContent } from './soap';
 import { nowTaipei, todayTaipei, toTaipeiIso } from './time';
 import { monthStats, stampTaxFor, type MonthStats } from './stats';
+import { buildPayrollExport, type PayrollExport } from './payroll';
 import { DomainError } from './validate';
 
 export interface ServiceDeps {
@@ -641,6 +642,22 @@ export class DataService {
 
   async statistics(months: string[]): Promise<MonthStats[]> {
     return monthStats(months, await this.repo.list('encounters'), await this.repo.list('patients'), await this.repo.list('receipts'));
+  }
+
+  // ───────────── 薪資匯出(規格外新增) ─────────────
+
+  /** 某月給「薪資計算本」的匯出資料:訪視(每次服務一版)、未連到訪視的收據、交通里程。不含病歷內容與完整姓名。 */
+  async payrollExport(month: string): Promise<PayrollExport> {
+    if (!/^\d{4}-\d{2}$/.test(month)) throw new DomainError('invalid', '月份格式不正確');
+    const patients = new Map((await this.repo.list('patients')).map((p) => [p.id, p.name]));
+    return buildPayrollExport({
+      month,
+      exportedAt: this.now(),
+      encounters: await this.repo.list('encounters'),
+      receipts: await this.repo.list('receipts'),
+      trips: await this.repo.list('trips'),
+      patientName: (id) => patients.get(id) ?? '',
+    });
   }
 
   /** 新增自訂動作(治療師自建,與內建動作同樣可用於介入與居家運動處方) */

@@ -1,6 +1,7 @@
 // 自費收據、個案同意紀錄、營運統計畫面(規格外新增,使用者同意)。
 // 收據只限自費軌(C3);畫面含個資,不寫 log。統計只做計數與加總,不做臨床判讀。
 import type { Consent, ConsentKind, ConsentMethod, Encounter, Patient, PayMethod, Receipt, ReceiptKind } from '../shared/schema';
+import { payrollSummary } from '../shared/payroll';
 import { recentMonths, stampTaxFor } from '../shared/stats';
 import { todayTaipei } from '../shared/time';
 import { DomainError } from '../shared/validate';
@@ -272,6 +273,39 @@ export function downloadCsv(name: string, rows: (string | number)[][]): void {
   a.remove();
 }
 
+/** 統計頁:匯出某月資料給「薪資計算本」(下載檔案或複製文字,不經雲端) */
+async function payrollCard(ctx: ViewCtx, month: string): Promise<HTMLElement> {
+  const data = await ctx.svc.payrollExport(month);
+  const sum = payrollSummary(data);
+  const text = JSON.stringify(data);
+  const msg = h('div', { className: 'muted' });
+  const download = (): void => {
+    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: `薪資匯出-${month}.json` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  };
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      msg.textContent = '已複製。到薪資計算本按「匯入居家紀錄」,貼上後按「讀取」。';
+    } catch {
+      msg.textContent = '無法自動複製,請改用「下載檔案」。';
+    }
+  };
+  const empty = data.items.length === 0;
+  return h('div', { className: 'card' },
+    h('h2', null, '匯出給薪資計算本'),
+    h('p', null, empty ? '本月沒有訪視、收據或里程紀錄。'
+      : `長照 ${sum.ltc} 次・自費 ${sum.selfPay} 次${sum.drafts ? `(其中 ${sum.drafts} 筆未簽章)` : ''}・未連到訪視的收據 ${sum.receipts} 張・里程 ${sum.trips} 筆`),
+    h('p', { className: 'muted' }, '只帶日期、起訖時間、長照或自費、服務代碼、簽章狀態、收據金額與里程;個案只帶簡稱(例:王○明),不帶病歷內容、地址與電話。是否計入薪資由你在薪資計算本逐筆決定。'),
+    empty ? null : h('div', { className: 'row' },
+      h('button', { className: 'primary', onclick: download }, '下載檔案'),
+      h('button', { onclick: () => void copy() }, '複製文字')),
+    msg);
+}
+
 export async function viewStats(ctx: ViewCtx, monthArg: string | null): Promise<void> {
   const thisMonth = todayTaipei().slice(0, 7);
   const month = monthArg ?? thisMonth;
@@ -320,6 +354,7 @@ export async function viewStats(ctx: ViewCtx, monthArg: string | null): Promise<
         h('span', { className: 'name' }, `${r.issued_on} ${patients.get(r.patient_id)?.name ?? ''} ${money(r.amount)}`),
         h('span', { className: 'badge' }, `${KIND_LABEL[r.kind]} ${r.number}`),
         r.status === 'voided' ? h('span', { className: 'badge draft' }, '已作廢') : null))),
+    await payrollCard(ctx, month),
   ], '#/');
   await ctx.refreshStatus();
 }
