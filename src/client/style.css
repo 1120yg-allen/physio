@@ -232,3 +232,8 @@ input.weeks { width: 5em; }
 .chip.add { color: var(--sub); border-style: dashed; background: transparent; }
 .chip-x { min-height: 28px; min-width: 28px; padding: 0; border: none; background: transparent; color: var(--sub); }
 button.mini { min-height: 36px; padding: 2px 12px; font-size: 15px; }
+/* CB04 服務紀錄排版 */
+.cb04 h3 { font-size: 16px; margin: 14px 0 4px; }
+.cb04 .chips input { width: auto; flex: 1 1 8em; min-width: 6em; }
+.cb04ro dt .chip { min-height: 28px; padding: 0 10px; font-size: 13px; margin-left: 6px; }
+details.goalhelper { margin: 6px 0 0; }

@@ -106,6 +106,8 @@ export const PHRASE_FIELDS: Record<string, string> = {
   next_focus: '下次治療重點',
   frequency_change: '頻率調整',
   referral: '轉介/照會',
+  ltc_content: '長照:本次服務內容',
+  ltc_guidance: '長照:指導建議',
 };
 
 const SEED_PHRASE_TEXT: Record<string, string[]> = {

@@ -1,6 +1,7 @@
 // 長照核銷:服務代碼、預檢引擎、申報狀態機、6 個月死線、額度餘額、月度提醒、QD110 匯出整理。
 // 全部為純函式(不讀寫資料庫、不含網路),便於單元測試。這是全系統法遵風險最高的模組。
 // 處理的資料含個案姓名、服務內容,不得寫入 log。
+import { CB_MIN_INTERVAL_DAYS, cb04MissingFields, needsInterval, normalizeCb04 } from './cb04';
 import type { Encounter, LtcContract, LtcPlan, LtcQuota, LtcRecord, LtcStaff, LtcSuspension, Patient } from './schema';
 
 // ───────────── 服務代碼 ─────────────
@@ -16,6 +17,8 @@ export interface LtcCodeInfo {
 export const LTC_CODES: Record<string, LtcCodeInfo> = {
   CA07: { name: 'IADLs/ADLs 復能照護', unit_amount: 1500, min_level: 1 },
   CC01: { name: '居家環境安全或無障礙空間規劃', unit_amount: 2000, min_level: 1 },
+  // CB04:每次 1,500 元(由服務紀錄上一般戶自付額 240 元 = 1,500 × 16% 推算)⚠ 待依特約規定確認
+  CB04: { name: '臥床或長期活動受限者照護', unit_amount: 1500, min_level: 1 },
 };
 
 export const LTC_CODE_LIST = Object.keys(LTC_CODES);
@@ -76,9 +79,14 @@ export function ltcMissingFields(e: Encounter, r: LtcRecord | null): string[] {
     miss.push('長照申報紀錄');
     return miss;
   }
-  if (!r.care_goal_id) miss.push('照顧目標');
-  if (!r.executed_content?.trim()) miss.push('本次目標執行內容');
-  if (!r.completion?.trim()) miss.push('完成度');
+  if (r.cb04) {
+    // CB04 排版:以生活化目標、指導對象、本次服務內容、指導建議取代舊版的「照顧目標/完成度」
+    miss.push(...cb04MissingFields(r, normalizeCb04(r.cb04)));
+  } else {
+    if (!r.care_goal_id) miss.push('照顧目標');
+    if (!r.executed_content?.trim()) miss.push('本次目標執行內容');
+    if (!r.completion?.trim()) miss.push('完成度');
+  }
   if (!r.quota_month) miss.push('申報年月');
   if (!r.staff_id) miss.push('服務人員');
   return miss;
@@ -88,7 +96,7 @@ export function ltcMissingFields(e: Encounter, r: LtcRecord | null): string[] {
 
 export type Severity = 'error' | 'warn' | 'notice';
 
-/** check 1–8 為規格的 8 項;9–11 為本系統加的時序/死線/完整性檢查 */
+/** check 1–8 為規格的 8 項;9–12 為本系統加的時序/死線/完整性/訪視間隔檢查 */
 export interface PrecheckIssue {
   check: number;
   severity: Severity;
@@ -99,7 +107,7 @@ export interface PrecheckIssue {
 
 export const CHECK_NAMES: Record<number, string> = {
   1: '額度檢查', 2: '特約有效期間', 3: '人員資格', 4: '計畫有效區間', 5: '暫停服務區間', 6: '時間邏輯',
-  7: '重複申報偵測', 8: '中途結案偵測', 9: '申報時序', 10: '6 個月死線', 11: '必填欄位',
+  7: '重複申報偵測', 8: '中途結案偵測', 9: '申報時序', 10: '6 個月死線', 11: '必填欄位', 12: '訪視間隔',
 };
 
 export interface LtcItem {
@@ -230,6 +238,21 @@ export function precheck(input: PrecheckInput): PrecheckIssue[] {
     const k = `${it.encounter.patient_id}|${it.encounter.service_date}|${it.encounter.service_code}`;
     if (seen.has(k)) add(7, 'error', it, it.encounter.patient_id, `${label(it)}:同個案同日同代碼已有一筆申報紀錄,不得重複申報`);
     else seen.set(k, it);
+  }
+
+  // 12 訪視間隔:專業服務(CB 碼)本次與上次訪視須間隔至少 7 日(同個案、同代碼,含已送出者)
+  const all = [...input.submitted, ...input.candidates];
+  for (const it of input.candidates) {
+    const e = it.encounter;
+    if (!needsInterval(e.service_code)) continue;
+    const before = all
+      .filter((o) => o.encounter.id !== e.id && o.encounter.patient_id === e.patient_id && o.encounter.service_code === e.service_code && o.encounter.service_date <= e.service_date)
+      .map((o) => o.encounter.service_date)
+      .sort()
+      .pop();
+    if (!before) continue;
+    const gap = daysBetween(before, e.service_date);
+    if (gap < CB_MIN_INTERVAL_DAYS) add(12, 'warn', it, e.patient_id, `${label(it)}:與前次訪視(${before})只隔 ${gap} 天,${e.service_code} 須間隔至少 ${CB_MIN_INTERVAL_DAYS} 日`);
   }
 
   return issues.sort((a, b) => Number(a.severity === 'error' ? 0 : a.severity === 'warn' ? 1 : 2) - Number(b.severity === 'error' ? 0 : b.severity === 'warn' ? 1 : 2) || a.check - b.check);

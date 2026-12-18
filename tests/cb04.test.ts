@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest';
+import {
+  carryOver, cb04MissingFields, cb04Sections, composeGoal, emptyCb04, guideTargetText, interventionText, normalizeCb04, rocDate, type Cb04,
+} from '../src/shared/cb04';
+import { ltcMissingFields, precheck, type LtcContext, type LtcItem } from '../src/shared/ltc';
+import { migrate, SqliteRepo } from '../src/server/db';
+import { DataService } from '../src/shared/service';
+import type { Encounter, LtcRecord, Patient } from '../src/shared/schema';
+import { fakeClock, newIdb, patientInput, seqIds, type RepoHandle } from './helpers';
+
+// 測試資料一律為虛構內容,不含任何真實個案資料。
+const filled = (): Cb04 => {
+  const c = emptyCb04();
+  c.copay = 240;
+  c.guide_target.patient = true;
+  c.guide_target.family = true;
+  c.guide_target.family_note = '女兒';
+  c.short_goals[0] = { text: '指導個案正確翻身', rate: '50%' };
+  c.long_goals[0] = { text: '在旁人協助下由躺姿轉位坐姿', rate: '' };
+  c.status.mental = 'good';
+  c.status.execution = 'fair';
+  c.learning.return_demo = 'poor';
+  c.prev_guidance = '上次:四肢運動每天兩次';
+  c.guidance_effect = '未達30%,尚需加強指導';
+  c.interventions = ['07', '34'];
+  c.guidance = '每天練習翻身 10 次';
+  c.next_visit = { date: '2026-10-17', time: '14:00' };
+  c.close_case = false;
+  return c;
+};
+
+describe('CB04 資料結構', () => {
+  it('normalize 補齊缺欄位、丟掉不合法值', () => {
+    const c = normalizeCb04({ copay: 'x', short_goals: [{ text: 'A', rate: '25%' }], status: { mental: 'great' }, interventions: ['07', '99', 3], close_case: 'yes' });
+    expect(c.copay).toBeNull();
+    expect(c.short_goals).toHaveLength(3);
+    expect(c.short_goals[0]).toEqual({ text: 'A', rate: '25%' });
+    expect(c.short_goals[2]).toEqual({ text: '', rate: '' });
+    expect(c.status.mental).toBeNull();
+    expect(c.interventions).toEqual(['07']);
+    expect(c.close_case).toBeNull();
+    expect(normalizeCb04(null)).toEqual(emptyCb04());
+  });
+
+  it('新訪視從上次帶入目標文字(達成率清空)、自付額、指導對象;上次指導建議成為前次指導追蹤', () => {
+    const next = carryOver(filled());
+    expect(next.short_goals[0]).toEqual({ text: '指導個案正確翻身', rate: '' });
+    expect(next.copay).toBe(240);
+    expect(next.guide_target.family_note).toBe('女兒');
+    expect(next.prev_guidance).toBe('每天練習翻身 10 次');
+    expect(next.guidance).toBe('');
+    expect(next.status.mental).toBeNull();
+    expect(next.interventions).toEqual([]);
+    expect(carryOver(null)).toEqual(emptyCb04());
+  });
+
+  it('必填:指導對象、短期目標、本次服務內容、指導建議;勾 38 須填內容', () => {
+    expect(cb04MissingFields({ executed_content: null }, emptyCb04())).toEqual(['指導對象', '短期目標', '本次服務內容', '指導建議']);
+    expect(cb04MissingFields({ executed_content: '翻身訓練' }, filled())).toEqual([]);
+    const c = filled();
+    c.interventions.push('38');
+    expect(cb04MissingFields({ executed_content: 'x' }, c)).toEqual(['其他介入項目內容']);
+  });
+
+  it('文字輸出:指導對象、介入項目、民國日期', () => {
+    const c = filled();
+    expect(guideTargetText(c.guide_target)).toBe('個案、家屬:女兒');
+    expect(interventionText(c)).toBe('07 移位訓練、34 被動關節或牽張運動訓練');
+    expect(rocDate('2026-10-17')).toBe('115/10/17');
+  });
+
+  it('依表單順序整理成可貼上的段落,空白段落略過', () => {
+    const secs = cb04Sections({ executed_content: '翻身與轉位訓練', completion: '尚未滿1照顧組合之次數' }, filled());
+    expect(secs.map((s) => s.label)).toEqual(['指導對象', '復能目標達成情形', '短期目標(1個月)', '長期目標(3個月)', '個案狀態評估', '本次服務內容', '照顧者/個案學習成效', '前次指導追蹤', '指導追蹤成效', '介入項目', '指導建議', '下次訪視時間', '是否結案']);
+    expect(secs.find((s) => s.label === '短期目標(1個月)')!.text).toBe('目標1:指導個案正確翻身(達成率 50%)');
+    expect(secs.find((s) => s.label === '個案狀態評估')!.text).toBe('精神狀況:佳、執行程度:尚可');
+    expect(secs.find((s) => s.label === '下次訪視時間')!.text).toBe('115/10/17 14:00');
+  });
+});
+
+describe('目標撰寫小幫手', () => {
+  it('短期 4 週、長期 12 週,組成自然語句', () => {
+    expect(composeGoal('short', { who: 'patient', activity: '從躺姿轉位到坐姿', method: '扶著床欄', assist: '在旁人監督下', measure: '每天 2 次。' }))
+      .toBe('在4週內,個案將能在旁人監督下,扶著床欄,從躺姿轉位到坐姿,每天 2 次。');
+    expect(composeGoal('long', { who: 'caregiver', activity: '協助個案轉位到輪椅', method: '', assist: '', measure: '' }))
+      .toBe('在12週內,照顧者將能協助個案轉位到輪椅。');
+    expect(composeGoal('short', { who: 'patient', activity: ' ', method: 'x', assist: 'y', measure: 'z' })).toBe('');
+  });
+});
+
+describe('長照必填與預檢(CB04)', () => {
+  const T = '2026-01-01T00:00:00.000+08:00';
+  const enc = (id: string, date: string, code = 'CB04'): Encounter => ({
+    id, patient_id: 'p1', track: 'ltc', service_date: date, start_time: '09:00', end_time: '10:00', service_code: code, location: 'home',
+    status: 'signed', signed_at: T, version: 1, supersedes_id: null, no_show: null, no_show_photo: null, gps: null, created_at: `${date}T10:00:00.000+08:00`, updated_at: T,
+  });
+  const rec = (encId: string, cb04: Cb04 | null): LtcRecord => ({
+    id: `r-${encId}`, encounter_id: encId, care_goal_id: null, staff_id: 's1', executed_content: '翻身訓練', completion: null, feedback: null, quota_month: '2026-11',
+    submission_status: 0, cb04, created_at: T, updated_at: T,
+  });
+
+  it('有 CB04 內容時不再要求「照顧目標/完成度」;舊紀錄維持原規則', () => {
+    expect(ltcMissingFields(enc('e1', '2026-10-10'), rec('e1', filled()))).toEqual([]);
+    expect(ltcMissingFields(enc('e1', '2026-10-10'), rec('e1', null))).toEqual(['照顧目標', '完成度']);
+    expect(ltcMissingFields(enc('e1', '2026-10-10'), rec('e1', emptyCb04()))).toEqual(['指導對象', '短期目標', '指導建議']);
+  });
+
+  it('預檢 12:CB 碼兩次訪視間隔不足 7 日 → 警告;CA07 不檢查', () => {
+    const patient: Patient = { id: 'p1', name: '測試個案', birth_date: '1945-01-01', gender: null, phone: null, address: null, emergency_contact: null, track: 'ltc', ltc_level: 4, referral_doc: null, referral_required: false, precautions: null, history_note: null, created_at: T, updated_at: T, archived_at: null };
+    const ctx: LtcContext = {
+      contracts: [{ id: 'c1', name: '特約', start_date: '2026-01-01', end_date: '2026-12-31', created_at: T, updated_at: T }],
+      staff: [{ id: 's1', name: '測試治療師', profession: 'PT', ltc_level: 2, valid_from: '2025-01-01', valid_to: null, created_at: T, updated_at: T }],
+      plans: [{ id: 'pl1', patient_id: 'p1', start_date: '2026-01-01', end_date: '2026-12-31', status: 'active', closed_at: null, fa400_done_at: null, note: null, created_at: T, updated_at: T }],
+      quotas: ['CB04', 'CA07'].map((code) => ({ id: `q-${code}`, patient_id: 'p1', quota_month: '2026-11', service_code: code, allowed_count: 6, created_at: T, updated_at: T })),
+      suspensions: [], patients: [patient],
+    };
+    const it_ = (id: string, date: string, code = 'CB04'): LtcItem => ({ encounter: enc(id, date, code), record: rec(id, filled()) });
+    const issues = precheck({ today: '2026-11-05', candidates: [it_('e1', '2026-10-03'), it_('e2', '2026-10-08'), it_('e3', '2026-10-15')], submitted: [], context: ctx });
+    expect(issues.filter((i) => i.check === 12).map((i) => i.encounter_id)).toEqual(['e2']);
+    expect(issues.find((i) => i.check === 12)!.severity).toBe('warn');
+    const ca = precheck({ today: '2026-11-05', candidates: [it_('a1', '2026-10-03', 'CA07'), it_('a2', '2026-10-05', 'CA07')], submitted: [], context: ctx });
+    expect(ca.some((i) => i.check === 12)).toBe(false);
+  });
+});
+
+const factories: [string, () => Promise<RepoHandle>][] = [['SQLite', async () => ({ name: 's', repo: new SqliteRepo(':memory:'), close: () => undefined })], ['IndexedDB', () => newIdb()]];
+
+describe.each(factories)('CB04 服務層 — %s', (_n, make) => {
+  async function setup() {
+    const h = await make();
+    const svc = new DataService({ repo: h.repo, newId: seqIds(), now: fakeClock('2026-10-01T09:00:00+08:00') });
+    const p = await svc.createPatient({ ...patientInput, name: '測試個案', track: 'ltc', ltc_level: 4, referral_required: false });
+    const staff = await svc.createLtc('ltc_staff', { name: '測試治療師', profession: 'PT', ltc_level: 2, valid_from: '2025-01-01', valid_to: null });
+    return { h, svc, p, staff };
+  }
+  const base = (staffId: string) => ({ care_goal_id: null, staff_id: staffId, executed_content: '翻身訓練', completion: null, feedback: null, quota_month: '2026-11' });
+
+  it('存取 CB04 內容;舊版呼叫(不帶 cb04)保留既有內容;有 CB04 即可簽章', async () => {
+    const s = await setup();
+    const e = await s.svc.createEncounter({ patient_id: s.p.id, track: 'ltc', service_date: '2026-10-05', start_time: '09:00', end_time: '10:00', service_code: 'CB04', location: 'home' });
+    await s.svc.saveLtcRecord(e.id, { ...base(s.staff.id), cb04: filled() });
+    expect(normalizeCb04((await s.svc.getLtcRecord(e.id))!.cb04).guidance).toBe('每天練習翻身 10 次');
+    await s.svc.saveLtcRecord(e.id, { ...base(s.staff.id), executed_content: '翻身與轉位訓練' });
+    const r = (await s.svc.getLtcRecord(e.id))!;
+    expect(r.executed_content).toBe('翻身與轉位訓練');
+    expect(normalizeCb04(r.cb04).short_goals[0]!.text).toBe('指導個案正確翻身');
+    const signed = await s.svc.signEncounter(e.id);
+    expect(signed.status).toBe('signed');
+    await expect(s.svc.saveLtcRecord(e.id, { ...base(s.staff.id), cb04: emptyCb04() })).rejects.toThrow('簽章鎖定');
+  });
+
+  it('上一次長照紀錄:取較早的最新版本,不含本身與同一版本鏈', async () => {
+    const s = await setup();
+    const mk = async (date: string, guidance: string) => {
+      const e = await s.svc.createEncounter({ patient_id: s.p.id, track: 'ltc', service_date: date, start_time: '09:00', end_time: '10:00', service_code: 'CB04', location: 'home' });
+      await s.svc.saveLtcRecord(e.id, { ...base(s.staff.id), cb04: { ...filled(), guidance } });
+      await s.svc.signEncounter(e.id);
+      return e;
+    };
+    const a = await mk('2026-10-01', '第一次');
+    const b = await mk('2026-10-08', '第二次');
+    const cur = await s.svc.createEncounter({ patient_id: s.p.id, track: 'ltc', service_date: '2026-10-15', start_time: '09:00', end_time: '10:00', service_code: 'CB04', location: 'home' });
+    const prev = await s.svc.previousLtcRecord(s.p.id, cur);
+    expect(prev!.encounter.id).toBe(b.id);
+    expect(normalizeCb04(prev!.record!.cb04).guidance).toBe('第二次');
+    // 更正第二次紀錄:新版本的「上一次」是第一次,不是自己的舊版
+    const v2 = await s.svc.reviseEncounter(b.id);
+    expect((await s.svc.previousLtcRecord(s.p.id, v2))!.encounter.id).toBe(a.id);
+    // 新版本帶著 CB04 內容
+    expect(normalizeCb04((await s.svc.getLtcRecord(v2.id))!.cb04).guidance).toBe('第二次');
+    expect(await s.svc.previousLtcRecord(s.p.id, a)).toBeNull();
+  });
+});
+
+describe('SQLite migration 11', () => {
+  it('舊資料庫升級後有 cb04 欄位,且簽章後 cb04 也被鎖定', async () => {
+    const repo = new SqliteRepo(':memory:');
+    const db = repo.db;
+    // 模擬升級前的資料庫:移除 cb04 欄位與 migration 11 紀錄
+    db.exec('DROP TRIGGER IF EXISTS trg_ltc_records_locked_update');
+    db.exec('ALTER TABLE ltc_records DROP COLUMN cb04');
+    db.exec('DELETE FROM schema_migrations WHERE version = 11');
+    migrate(db);
+    const cols = (db.prepare('PRAGMA table_info(ltc_records)').all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toContain('cb04');
+
+    const svc = new DataService({ repo, newId: seqIds(), now: fakeClock('2026-10-01T09:00:00+08:00') });
+    const p = await svc.createPatient({ ...patientInput, name: '測試個案', track: 'ltc', ltc_level: 4, referral_required: false });
+    const staff = await svc.createLtc('ltc_staff', { name: '測試治療師', profession: 'PT', ltc_level: 2, valid_from: '2025-01-01', valid_to: null });
+    const e = await svc.createEncounter({ patient_id: p.id, track: 'ltc', service_date: '2026-10-05', start_time: '09:00', end_time: '10:00', service_code: 'CB04', location: 'home' });
+    await svc.saveLtcRecord(e.id, { care_goal_id: null, staff_id: staff.id, executed_content: '翻身訓練', completion: null, feedback: null, quota_month: '2026-11', cb04: filled() });
+    await svc.signEncounter(e.id);
+    expect(() => db.prepare("UPDATE ltc_records SET cb04 = '{}', updated_at = '2099-01-01T00:00:00.000+08:00' WHERE encounter_id = ?").run(e.id)).toThrow('已簽章紀錄不可修改');
+  });
+});
