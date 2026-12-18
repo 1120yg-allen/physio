@@ -1,7 +1,7 @@
 // 長照核銷:服務代碼、預檢引擎、申報狀態機、6 個月死線、額度餘額、月度提醒、QD110 匯出整理。
 // 全部為純函式(不讀寫資料庫、不含網路),便於單元測試。這是全系統法遵風險最高的模組。
 // 處理的資料含個案姓名、服務內容,不得寫入 log。
-import { CB_MIN_INTERVAL_DAYS, cb04MissingFields, needsInterval, normalizeCb04 } from './cb04';
+import { CB_MIN_INTERVAL_DAYS, cb04MissingFields, cb04QualityWarnings, needsInterval, normalizeCb04 } from './cb04';
 import type { Encounter, LtcContract, LtcPlan, LtcQuota, LtcRecord, LtcStaff, LtcSuspension, Patient } from './schema';
 
 // ───────────── 服務代碼 ─────────────
@@ -96,7 +96,7 @@ export function ltcMissingFields(e: Encounter, r: LtcRecord | null): string[] {
 
 export type Severity = 'error' | 'warn' | 'notice';
 
-/** check 1–8 為規格的 8 項;9–12 為本系統加的時序/死線/完整性/訪視間隔檢查 */
+/** check 1–8 為規格的 8 項;9–13 為本系統加的時序/死線/完整性/訪視間隔/紀錄品質檢查 */
 export interface PrecheckIssue {
   check: number;
   severity: Severity;
@@ -107,7 +107,7 @@ export interface PrecheckIssue {
 
 export const CHECK_NAMES: Record<number, string> = {
   1: '額度檢查', 2: '特約有效期間', 3: '人員資格', 4: '計畫有效區間', 5: '暫停服務區間', 6: '時間邏輯',
-  7: '重複申報偵測', 8: '中途結案偵測', 9: '申報時序', 10: '6 個月死線', 11: '必填欄位', 12: '訪視間隔',
+  7: '重複申報偵測', 8: '中途結案偵測', 9: '申報時序', 10: '6 個月死線', 11: '必填欄位', 12: '訪視間隔', 13: '紀錄品質',
 };
 
 export interface LtcItem {
@@ -253,6 +253,19 @@ export function precheck(input: PrecheckInput): PrecheckIssue[] {
     if (!before) continue;
     const gap = daysBetween(before, e.service_date);
     if (gap < CB_MIN_INTERVAL_DAYS) add(12, 'warn', it, e.patient_id, `${label(it)}:與前次訪視(${before})只隔 ${gap} 天,${e.service_code} 須間隔至少 ${CB_MIN_INTERVAL_DAYS} 日`);
+  }
+
+  // 13 紀錄品質:CB04 紀錄依照管查核常見不符合原因提醒(目標可量化、內容不可太精簡或每次重複)
+  for (const it of input.candidates) {
+    const r = it.record;
+    if (!r?.cb04) continue;
+    const e = it.encounter;
+    const prev = all
+      .filter((o) => o.encounter.id !== e.id && o.record && o.encounter.patient_id === e.patient_id && o.encounter.service_date < e.service_date)
+      .sort((a, b) => a.encounter.service_date.localeCompare(b.encounter.service_date))
+      .pop();
+    const warns = cb04QualityWarnings(r, normalizeCb04(r.cb04), prev?.record ? { r: prev.record, c: prev.record.cb04 ? normalizeCb04(prev.record.cb04) : null } : null);
+    for (const w of warns) add(13, 'warn', it, e.patient_id, `${label(it)}:${w}`);
   }
 
   return issues.sort((a, b) => Number(a.severity === 'error' ? 0 : a.severity === 'warn' ? 1 : 2) - Number(b.severity === 'error' ? 0 : b.severity === 'warn' ? 1 : 2) || a.check - b.check);
