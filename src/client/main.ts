@@ -12,7 +12,7 @@ import { backupView, lastBackupLabel } from './backup';
 import { IdbRepo, openPhysioDb } from './idb';
 import { soapForm, type FormMode } from './soapform';
 import { soapReadonly } from './soapview';
-import { ltcDraftForm, ltcLockedCard } from './ltcform';
+import { confirmBlanks, ltcDraftForm, ltcLockedCard } from './ltcform';
 import { canCorrect } from '../shared/ltc';
 import { scheduleViews, type ViewCtx } from './schedule';
 import { ltcViews } from './ltcview';
@@ -640,8 +640,14 @@ async function viewEncounter(id: string): Promise<void> {
       lform.el,
       await encounterLineCard(viewCtx, p, e),
       h('div', { className: 'sign-bar' },
-        h('button', { onclick: () => void run(async () => { await saveMeta(); await lform.save(); await render(); }) }, '儲存草稿'),
-        h('button', { className: 'primary', onclick: () => void run(async () => { await saveMeta(); await lform.save(); await svc.signEncounter(e.id); await render(); }) }, '簽章鎖定')),
+        h('button', { onclick: () => void run(async () => {
+          if (!(await confirmBlanks(lform.blanks(), '儲存草稿'))) return;
+          await saveMeta(); await lform.save(); await render();
+        }) }, '儲存草稿'),
+        h('button', { className: 'primary', onclick: () => void run(async () => {
+          if (!(await confirmBlanks(lform.blanks(), '簽章', '簽章後不可直接修改,只能建立新版本。'))) return;
+          await saveMeta(); await lform.save(); await svc.signEncounter(e.id); await render();
+        }) }, '簽章鎖定')),
       versionCard,
     ], `#/patient/${p.id}`);
     await refreshStatus();

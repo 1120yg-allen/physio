@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GOAL_RATE_OPTIONS, carryOver, cb04MissingFields, cb04QualityWarnings, cb04Sections, composeGoal, emptyCb04, goalWithRate, guideTargetText, interventionText, normalizeCb04, ratePercent, rocDate, textSimilarity, type Cb04,
+  GOAL_LEVEL_OPTIONS, GOAL_RATE_OPTIONS, REABLEMENT_OPTIONS, carryOver, cb04BlankFields, cb04MissingFields, cb04QualityWarnings, cb04Sections, composeGoal, emptyCb04, goalWithRate, guideTargetText, interventionText, normalizeCb04, normalizeTime, ratePercent, rocDate, textSimilarity, type Cb04,
 } from '../src/shared/cb04';
 import { ltcMissingFields, precheck, type LtcContext, type LtcItem } from '../src/shared/ltc';
 import { migrate, SqliteRepo } from '../src/server/db';
@@ -15,8 +15,8 @@ const filled = (): Cb04 => {
   c.guide_target.patient = true;
   c.guide_target.family = true;
   c.guide_target.family_note = '女兒';
-  c.short_goals[0] = { text: '指導個案正確翻身', rate: '大量協助(15%)' };
-  c.long_goals[0] = { text: '在旁人協助下由躺姿轉位坐姿', rate: '' };
+  c.short_goals[0] = { text: '指導個案正確翻身', rate: '未達30%,尚需加強指導', level: '大量協助(15%)' };
+  c.long_goals[0] = { text: '在旁人協助下由躺姿轉位坐姿', rate: '', level: '' };
   c.status.mental = 'good';
   c.status.execution = 'fair';
   c.learning.return_demo = 'poor';
@@ -34,8 +34,10 @@ describe('CB04 資料結構', () => {
     const c = normalizeCb04({ copay: 'x', short_goals: [{ text: 'A', rate: '25%' }], status: { mental: 'great' }, interventions: ['07', '99', 3], close_case: 'yes' });
     expect(c.copay).toBeNull();
     expect(c.short_goals).toHaveLength(3);
-    expect(c.short_goals[0]).toEqual({ text: 'A', rate: '25%' });
-    expect(c.short_goals[2]).toEqual({ text: '', rate: '' });
+    expect(c.short_goals[0]).toEqual({ text: 'A', rate: '25%', level: '' });
+    expect(c.short_goals[2]).toEqual({ text: '', rate: '', level: '' });
+    // 早期版本把完成程度存在 rate:搬到 level
+    expect(normalizeCb04({ short_goals: [{ text: 'B', rate: '大量協助(15%)' }] }).short_goals[0]).toEqual({ text: 'B', rate: '', level: '大量協助(15%)' });
     expect(c.status.mental).toBeNull();
     expect(c.interventions).toEqual(['07']);
     expect(c.close_case).toBeNull();
@@ -44,7 +46,7 @@ describe('CB04 資料結構', () => {
 
   it('新訪視從上次帶入目標文字(達成率清空)、自付額、指導對象;上次指導建議成為前次指導追蹤', () => {
     const next = carryOver(filled());
-    expect(next.short_goals[0]).toEqual({ text: '指導個案正確翻身', rate: '' });
+    expect(next.short_goals[0]).toEqual({ text: '指導個案正確翻身', rate: '', level: '' });
     expect(next.copay).toBe(240);
     expect(next.guide_target.family_note).toBe('女兒');
     expect(next.prev_guidance).toBe('每天練習翻身 10 次');
@@ -66,22 +68,48 @@ describe('CB04 資料結構', () => {
     expect(cb04MissingFields({ executed_content: 'x', feedback: 'y' }, c)).toEqual([]);
   });
 
-  it('完成率:照管系統 8 個選項;目標後面加「(已完成__%)」', () => {
-    expect(GOAL_RATE_OPTIONS).toHaveLength(8);
-    expect(GOAL_RATE_OPTIONS[0]).toBe('完全依賴(0%)');
-    expect(GOAL_RATE_OPTIONS[7]).toBe('獨立完成(100%)');
+  it('照管系統下拉選項;完成程度 8 級,目標後面加「(已完成__%)」', () => {
+    expect(GOAL_RATE_OPTIONS).toEqual(['未達30%,尚需加強指導', '未達50%,稍有進步', '達成70%以上,進步多', '達成100%,已達成目標']);
+    expect(REABLEMENT_OPTIONS).toHaveLength(5);
+    expect(GOAL_LEVEL_OPTIONS).toHaveLength(8);
+    expect(GOAL_LEVEL_OPTIONS[0]).toBe('完全依賴(0%)');
+    expect(GOAL_LEVEL_OPTIONS[7]).toBe('獨立完成(100%)');
     expect(ratePercent('監督保護/口頭提醒(75%)')).toBe('75%');
     expect(ratePercent('50%')).toBe('50%');
-    expect(goalWithRate({ text: '每週外出購物 3 次。', rate: '大量協助(15%)' })).toBe('每週外出購物 3 次(已完成15%)');
-    expect(goalWithRate({ text: '每週外出購物 3 次', rate: '' })).toBe('每週外出購物 3 次');
-    expect(goalWithRate({ text: ' ', rate: '大量協助(15%)' })).toBe('');
+    expect(goalWithRate({ text: '每週外出購物 3 次。', level: '大量協助(15%)' })).toBe('每週外出購物 3 次(已完成15%)');
+    expect(goalWithRate({ text: '每週外出購物 3 次', level: '' })).toBe('每週外出購物 3 次');
+    expect(goalWithRate({ text: ' ', level: '大量協助(15%)' })).toBe('');
+  });
+
+  it('時間輸入 1530 → 15:30', () => {
+    expect(normalizeTime('1530')).toBe('15:30');
+    expect(normalizeTime('930')).toBe('09:30');
+    expect(normalizeTime('14:00')).toBe('14:00');
+    expect(normalizeTime('2575')).toBe('2575');
+    expect(normalizeTime('')).toBe('');
+  });
+
+  it('儲存前列出沒填的欄位(含選填)', () => {
+    const empty = cb04BlankFields({ executed_content: null, feedback: null, completion: null }, emptyCb04());
+    expect(empty.slice(0, 4)).toEqual(['自付額', '復能目標達成情形', '指導對象', '短期目標1']);
+    expect(empty).toContain('個案狀態評估:精神狀況');
+    expect(empty).toContain('下次訪視日期');
+    const c = filled();
+    c.status = { mental: 'good', stamina: 'good', cooperation: 'good', execution: 'good' };
+    c.learning = { cooperation: 'good', return_demo: 'fair' };
+    c.long_goals[0] = { text: c.long_goals[0]!.text, rate: '未達50%,稍有進步', level: '中度協助(30%)' };
+    c.aux_eval = false;
+    expect(cb04BlankFields({ executed_content: 'x', feedback: 'y', completion: REABLEMENT_OPTIONS[0]! }, c)).toEqual([]);
+    c.short_goals[0]!.rate = '';
+    c.close_case = true;
+    expect(cb04BlankFields({ executed_content: 'x', feedback: 'y', completion: REABLEMENT_OPTIONS[0]! }, c)).toEqual(['短期目標1的達成率', '結案報告']);
   });
 
   it('查核提醒:目標無數字/未選完成率、內容太精簡、與上次重複', () => {
     const c = filled();
     const w = cb04QualityWarnings({ executed_content: '翻身訓練', feedback: '還好' }, c);
     expect(w).toContain('短期目標1沒有可量化的數字(次數、距離、時間或分數)');
-    expect(w).toContain('長期目標1尚未選完成率');
+    expect(w).toContain('長期目標1尚未選完成程度(已完成__%)');
     expect(w.some((x) => x.startsWith('本次服務內容只有'))).toBe(true);
     expect(w).toContain('指導建議可再加細節:做什麼、每天幾次、誰協助、注意事項');
 
@@ -109,8 +137,10 @@ describe('CB04 資料結構', () => {
 
   it('依表單順序整理成可貼上的段落,空白段落略過', () => {
     const secs = cb04Sections({ executed_content: '翻身與轉位訓練', completion: '尚未滿1照顧組合之次數', feedback: '女兒說個案這週較願意下床' }, filled());
-    expect(secs.map((s) => s.label)).toEqual(['指導對象', '復能目標達成情形', '短期目標(1個月)', '長期目標(3個月)', '個案狀態評估', '本次服務內容', '照顧者/個案學習成效', '前次指導追蹤', '指導追蹤成效', '介入項目', '指導建議', '下次訪視時間', '是否結案']);
-    expect(secs.find((s) => s.label === '短期目標(1個月)')!.text).toBe('1. 指導個案正確翻身(已完成15%)');
+    expect(secs.map((s) => s.label)).toEqual(['指導對象', '復能目標達成情形', '短期目標1', '長期目標1', '個案狀態評估', '本次服務內容', '照顧者/個案學習成效', '前次指導追蹤', '指導追蹤成效', '介入項目', '指導建議', '下次訪視時間', '是否結案']);
+    const g1 = secs.find((s) => s.label === '短期目標1')!;
+    expect(g1.text).toBe('指導個案正確翻身(已完成15%)');
+    expect(g1.hint).toBe('達成率:未達30%,尚需加強指導');
     expect(secs.find((s) => s.label === '本次服務內容')!.text).toBe('翻身與轉位訓練\n個案/案家回饋:女兒說個案這週較願意下床');
     const closing = { ...filled(), close_case: true, close_summary: '目標達成,結案。' };
     expect(cb04Sections({ executed_content: 'x', completion: null, feedback: null }, closing).find((s) => s.label === '結案報告')!.text).toBe('目標達成,結案。');

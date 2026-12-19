@@ -237,3 +237,11 @@ button.mini { min-height: 36px; padding: 2px 12px; font-size: 15px; }
 .cb04 .chips input { width: auto; flex: 1 1 8em; min-width: 6em; }
 .cb04ro dt .chip { min-height: 28px; padding: 0 10px; font-size: 13px; margin-left: 6px; }
 details.goalhelper { margin: 6px 0 0; }
+
+/* 儲存前二次確認(沒填的欄位) */
+.blank-confirm { position: fixed; inset: 0; background: rgb(0 0 0 / 45%); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+.blank-confirm .card { width: 100%; max-width: 560px; max-height: 80vh; overflow: auto; margin: 0; }
+.blank-confirm ul { margin: 8px 0 16px; padding-left: 1.2em; columns: 2; column-gap: 16px; }
+.blank-confirm li { break-inside: avoid; }
+.blank-confirm .row button { flex: 1; min-height: 48px; }
+@media (max-width: 420px) { .blank-confirm ul { columns: 1; } }

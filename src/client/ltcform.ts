@@ -1,8 +1,8 @@
 // 長照申報紀錄:依 CB04 復能專業服務紀錄的排版填寫(草稿),以及簽章後的預檢、上傳、申報狀態追蹤。
 // 畫面含個案姓名與服務內容,不寫 log。
 import {
-  ASSIST_LEVELS, CB04_INTERVENTIONS, CB04_LEARNING_ITEMS, CB04_STATUS_ITEMS, CB_MIN_INTERVAL_DAYS, GOAL_RATE_OPTIONS, GUIDANCE_EFFECT_SUGGESTIONS,
-  RATING3_LABEL, RATING3_LIST, REABLEMENT_SUGGESTIONS, carryOver, cb04QualityWarnings, cb04Sections, composeGoal, needsInterval, normalizeCb04, rocDate,
+  ASSIST_LEVELS, CB04_INTERVENTIONS, CB04_LEARNING_ITEMS, CB04_STATUS_ITEMS, CB_MIN_INTERVAL_DAYS, GOAL_LEVEL_OPTIONS, GOAL_RATE_OPTIONS, GUIDANCE_EFFECT_OPTIONS,
+  RATING3_LABEL, RATING3_LIST, REABLEMENT_OPTIONS, carryOver, cb04BlankFields, cb04QualityWarnings, cb04Sections, composeGoal, needsInterval, normalizeCb04, normalizeTime, rocDate,
   type Cb04, type Cb04Goal, type GoalParts, type GoalTerm, type Rating3,
 } from '../shared/cb04';
 import { LTC_CODES, LTC_CODE_LIST, SUBMISSION_STATUS, canCorrect, canTransition, daysBetween, deadlines, blockedIds, type PrecheckIssue, CHECK_NAMES } from '../shared/ltc';
@@ -18,19 +18,43 @@ export interface LtcDraftForm {
   el: HTMLElement;
   /** 儲存服務代碼/地點與長照申報欄位(含 CB04 排版欄位) */
   save(): Promise<void>;
+  /** 目前還沒填的欄位(儲存/簽章前二次確認用) */
+  blanks(): string[];
+}
+
+/**
+ * 儲存前的二次確認:列出沒填的欄位。全部填完直接回 true。
+ * 用頁內對話框(不用 confirm(),部分嵌入環境會擋)。
+ */
+export function confirmBlanks(blanks: string[], action: string, warn?: string): Promise<boolean> {
+  if (blanks.length === 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const close = (v: boolean): void => { wrap.remove(); resolve(v); };
+    const back = h('button', { type: 'button', className: 'primary' }, '回去補填');
+    const go = h('button', { type: 'button' }, `仍要${action}`);
+    back.addEventListener('click', () => close(false));
+    go.addEventListener('click', () => close(true));
+    const wrap = h('div', { className: 'blank-confirm', role: 'dialog' },
+      h('div', { className: 'card' },
+        h('h2', null, `還有 ${blanks.length} 個欄位沒填`),
+        warn ? h('p', { className: 'precautions' }, warn) : null,
+        h('ul', null, blanks.map((b) => h('li', null, b))),
+        h('div', { className: 'row' }, back, go)));
+    document.body.append(wrap);
+    back.focus();
+  });
 }
 
 const field = (label: string, ...els: (Node | null)[]): HTMLElement => h('div', null, h('label', { className: 'f' }, label), ...els);
 const section = (title: string, ...kids: (Node | null | string)[]): HTMLElement => h('section', { className: 'card sec cb04' }, h('h2', null, title), ...kids);
 
-let listSeq = 0;
-/** 可自由輸入、附建議清單的文字欄(照管系統下拉選項原文未定前先用這個) */
-function suggestInput(value: string, options: readonly string[], placeholder: string, onInput: (v: string) => void): HTMLElement {
-  const id = `cb04-dl-${++listSeq}`;
-  const i = h('input', { type: 'text', value, placeholder, lang: 'zh-TW', autocomplete: 'off' });
-  i.setAttribute('list', id);
-  i.addEventListener('input', () => onInput(i.value));
-  return h('span', null, i, h('datalist', { id }, options.map((o) => h('option', { value: o }))));
+/** 照管系統的下拉選項;舊資料的自由文字保留成一個選項,不會被清掉 */
+function selectInput(value: string, options: readonly string[], placeholder: string, onChange: (v: string) => void): HTMLSelectElement {
+  const sel = h('select', null, h('option', { value: '' }, placeholder), options.map((o) => h('option', { value: o }, o)));
+  if (value && !options.includes(value)) sel.append(h('option', { value }, value));
+  sel.value = value;
+  sel.addEventListener('change', () => onChange(sel.value));
+  return sel;
 }
 
 function textArea(value: string, placeholder: string, onInput: (v: string) => void): HTMLTextAreaElement {
@@ -160,7 +184,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     intervalLine,
     h('div', { className: 'grid2' },
       field('自付額(元)', copay),
-      field('復能目標達成情形', suggestInput(completion, REABLEMENT_SUGGESTIONS, '例:尚未滿1照顧組合之次數', (v) => { completion = v; }))),
+      field('復能目標達成情形', selectInput(completion, REABLEMENT_OPTIONS, '選擇達成情形…', (v) => { completion = v; }))),
     field('指導對象 *',
       h('div', { className: 'chips' },
         toggleChip('個案', gt.patient, (v) => { gt.patient = v; }),
@@ -170,23 +194,19 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   );
 
   // ── 生活化目標設定 ──
-  const rateSelect = (g: Cb04Goal, prevRate: string): HTMLElement => {
-    const sel = h('select', null, h('option', { value: '' }, '選擇完成率…'), GOAL_RATE_OPTIONS.map((o) => h('option', { value: o }, o)));
-    // 舊資料若是自由文字,保留為一個選項
-    if (g.rate && !GOAL_RATE_OPTIONS.includes(g.rate)) sel.append(h('option', { value: g.rate }, g.rate));
-    sel.value = g.rate;
-    sel.addEventListener('change', () => { g.rate = sel.value; });
-    return h('span', null, sel, prevRate ? h('span', { className: 'muted' }, ` 上次:${prevRate}`) : null);
-  };
+  const prevHint = (v: string): HTMLElement | null => (v ? h('div', { className: 'muted' }, `上次:${v}`) : null);
   const goalRows = (term: GoalTerm, list: Cb04Goal[], prevList: Cb04Goal[] | null): HTMLElement[] =>
     list.map((g, i) => {
       const ta = textArea(g.text, `目標 ${i + 1}`, (v) => { g.text = v; });
       ta.rows = 2;
       const pg = prevList?.[i];
+      const same = !!pg && !!g.text.trim() && pg.text.trim() === g.text.trim();
       return h('div', { className: 'irow' },
         h('div', { className: 'top' }, h('span', { className: 'nm' }, `目標 ${i + 1}`)),
         ta,
-        field('完成率', rateSelect(g, pg && pg.text.trim() === g.text.trim() ? pg.rate : '')),
+        h('div', { className: 'grid2' },
+          field('達成率', selectInput(g.rate, GOAL_RATE_OPTIONS, '選擇達成率…', (v) => { g.rate = v; }), prevHint(same ? pg!.rate : '')),
+          field('完成程度(已完成__%)', selectInput(g.level, GOAL_LEVEL_OPTIONS, '選擇完成程度…', (v) => { g.level = v; }), prevHint(same ? pg!.level : ''))),
         goalHelper(term, (t) => { ta.value = t; g.text = t; }));
     });
   const fromGoals = goals.length
@@ -207,8 +227,8 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     : null;
   const shortBox = h('div', null, ...goalRows('short', c.short_goals, prevCb?.short_goals ?? null));
   const secGoals = section('生活化目標設定',
-    h('p', { className: 'muted' }, '目標要可量化(次數、距離、時間),寫成你的專業功能性目標,不要直接抄 A 個管的目標。複製時會自動加上「(已完成__%)」。'),
-    prevCb ? h('p', { className: 'muted' }, '目標已從上次紀錄帶入,完成率請依這次狀況重新選擇。') : null,
+    h('p', { className: 'muted' }, '目標要可量化(次數、距離、時間),寫成你的專業功能性目標,不要直接抄 A 個管的目標。「達成率」是照管系統的下拉選項;「完成程度」會在複製時自動加在目標後面「(已完成__%)」。'),
+    prevCb ? h('p', { className: 'muted' }, '目標已從上次紀錄帶入,達成率和完成程度請依這次狀況重新選擇。') : null,
     h('h3', null, '短期目標(1 個月)'), shortBox, fromGoals,
     h('h3', null, '長期目標(3 個月)'), ...goalRows('long', c.long_goals, prevCb?.long_goals ?? null),
     field('對應個案治療目標(選填,供目標進度追蹤)', careGoal),
@@ -232,7 +252,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   const secLearn = section('照顧者/個案學習成效',
     h('div', { className: 'grid2' }, CB04_LEARNING_ITEMS.map((x) => field(x.label, rating3(c.learning[x.key], (v) => { c.learning[x.key] = v; })))),
     field('前次指導追蹤', prevG, prevCb?.guidance ? h('div', { className: 'muted' }, '已帶入上次的「指導建議」') : null),
-    field('指導追蹤成效', suggestInput(c.guidance_effect, GUIDANCE_EFFECT_SUGGESTIONS, '選擇或輸入成效', (v) => { c.guidance_effect = v; })),
+    field('指導追蹤成效', selectInput(c.guidance_effect, GUIDANCE_EFFECT_OPTIONS, '選擇成效…', (v) => { c.guidance_effect = v; })),
   );
 
   // ── 介入項目 ──
@@ -254,8 +274,9 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   // ── 下次訪視、結案 ──
   const nvDate = h('input', { type: 'date', value: c.next_visit.date });
   nvDate.addEventListener('input', () => { c.next_visit.date = nvDate.value; });
-  const nvTime = h('input', { type: 'text', inputMode: 'numeric', value: c.next_visit.time, placeholder: '例:14:00', maxLength: 5 });
-  nvTime.addEventListener('input', () => { c.next_visit.time = nvTime.value.trim(); });
+  const nvTime = h('input', { type: 'text', inputMode: 'numeric', value: c.next_visit.time, placeholder: '例:1530 → 15:30', maxLength: 5 });
+  nvTime.addEventListener('input', () => { c.next_visit.time = normalizeTime(nvTime.value); });
+  nvTime.addEventListener('change', () => { nvTime.value = normalizeTime(nvTime.value); c.next_visit.time = nvTime.value; });
   const closeSum = textArea(c.close_summary, '結案報告:服務期間做了什麼、目標達成情形、結案原因與後續建議', (v) => { c.close_summary = v; });
   closeSum.rows = 4;
   const closeBox = field('結案報告 *', closeSum);
@@ -300,6 +321,12 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
         cb04: c,
       });
     },
+    blanks: () => {
+      const miss = cb04BlankFields({ executed_content: content.value, feedback: feedback.value, completion }, c);
+      if (!code.value) miss.unshift('服務代碼');
+      if (!staffSel.value) miss.unshift('服務人員');
+      return miss;
+    },
   };
 }
 
@@ -319,7 +346,7 @@ export function cb04Readonly(e: Encounter, r: LtcRecord, opts: { copy: boolean; 
           void navigator.clipboard?.writeText(s.text).then(() => { btn!.textContent = '已複製'; setTimeout(() => { btn!.textContent = '複製'; }, 1200); });
         } }, '複製')
       : null;
-    box.append(h('dt', null, s.label, btn ? ' ' : '', btn), h('dd', null, s.text));
+    box.append(h('dt', null, s.label, btn ? ' ' : '', btn), h('dd', null, s.text, s.hint ? h('div', { className: 'muted' }, s.hint) : null));
   }
   if (opts.goalText) box.append(h('dt', null, '對應治療目標'), h('dd', null, opts.goalText));
   if (r.quota_month) box.append(h('dt', null, '申報年月'), h('dd', null, r.quota_month));

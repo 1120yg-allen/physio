@@ -11,8 +11,10 @@ export const RATING3_LIST: readonly Rating3[] = ['good', 'fair', 'poor'];
 
 export interface Cb04Goal {
   text: string;
-  /** 完成率(照管系統選項文字,如「大量協助(15%)」;舊資料可能是自由文字) */
+  /** 達成率(照管系統下拉選項,見 GOAL_RATE_OPTIONS) */
   rate: string;
+  /** 完成程度(查核要求寫在目標後面的「(已完成__%)」,見 GOAL_LEVEL_OPTIONS) */
+  level: string;
 }
 
 export interface Cb04GuideTarget {
@@ -85,35 +87,44 @@ export const CB04_INTERVENTIONS: readonly { code: string; label: string }[] = [
   { code: '38', label: '其他問題處理' },
 ];
 
-/** 目標完成率選項(照管系統原文) */
-export const GOAL_RATE_OPTIONS: readonly string[] = [
+/** 目標達成率(照管系統下拉選項原文) */
+export const GOAL_RATE_OPTIONS: readonly string[] = ['未達30%,尚需加強指導', '未達50%,稍有進步', '達成70%以上,進步多', '達成100%,已達成目標'];
+
+/** 目標完成程度(查核範例的完成率分級,寫在目標後面) */
+export const GOAL_LEVEL_OPTIONS: readonly string[] = [
   '完全依賴(0%)', '大量協助(15%)', '中度協助(30%)', '輕度協助(45%)',
   '接觸保護(60%)', '監督保護/口頭提醒(75%)', '獨立完成但還有進步空間(90%)', '獨立完成(100%)',
 ];
 
-/** 由完成率選項取出百分比文字(「大量協助(15%)」→「15%」);沒有 % 的舊資料原樣回傳 */
+/** 由完成程度選項取出百分比文字(「大量協助(15%)」→「15%」);沒有 % 的舊資料原樣回傳 */
 export function ratePercent(rate: string): string {
   const m = /(\d+)\s*%/.exec(rate);
   return m ? `${m[1]}%` : rate.trim();
 }
 
-/** 目標加上完成率:「…每天 2 次(已完成15%)」 */
-export function goalWithRate(g: Cb04Goal): string {
+/** 目標加上完成程度:「…每天 2 次(已完成15%)」 */
+export function goalWithRate(g: Pick<Cb04Goal, 'text' | 'level'>): string {
   const t = g.text.trim();
   if (!t) return '';
-  const pct = ratePercent(g.rate);
+  const pct = ratePercent(g.level);
   return pct ? `${t.replace(/[。.]$/u, '')}(已完成${pct})` : t;
 }
 
-/** 指導追蹤成效建議選項(可自由輸入;待對照照管系統下拉選單原文) */
-export const GUIDANCE_EFFECT_SUGGESTIONS: readonly string[] = ['未達30%,尚需加強指導', '30%~70%,持續指導', '70%以上,已能正確執行'];
+/** 指導追蹤成效選項:暫用照管系統「達成率」的同一組選項(待確認照管系統原文) */
+export const GUIDANCE_EFFECT_OPTIONS: readonly string[] = GOAL_RATE_OPTIONS;
 
-/** 復能目標達成情形建議文字 */
-export const REABLEMENT_SUGGESTIONS: readonly string[] = ['尚未滿1照顧組合之次數'];
+/** 復能目標達成情形(照管系統下拉選項原文) */
+export const REABLEMENT_OPTIONS: readonly string[] = [
+  '尚未滿1照顧組合之次數',
+  '已滿1照顧組合之次數,且已達目標',
+  '已滿1照顧組合之次數,但尚未達目標',
+  '未滿1照顧組合之次數,且已達目標',
+  '未滿1照顧組合之次數,但尚未達目標',
+];
 
 export const GOALS_PER_TERM = 3;
 
-const emptyGoals = (): Cb04Goal[] => Array.from({ length: GOALS_PER_TERM }, () => ({ text: '', rate: '' }));
+const emptyGoals = (): Cb04Goal[] => Array.from({ length: GOALS_PER_TERM }, () => ({ text: '', rate: '', level: '' }));
 
 export function emptyCb04(): Cb04 {
   return {
@@ -146,7 +157,11 @@ function goals(v: unknown): Cb04Goal[] {
   const list = Array.isArray(v) ? v : [];
   return Array.from({ length: GOALS_PER_TERM }, (_, i) => {
     const g = list[i];
-    return isObj(g) ? { text: str(g.text), rate: str(g.rate) } : { text: '', rate: '' };
+    if (!isObj(g)) return { text: '', rate: '', level: '' };
+    // 早期版本把完成程度(如「大量協助(15%)」)存在 rate:搬到 level
+    const rate = str(g.rate);
+    const legacyLevel = GOAL_LEVEL_OPTIONS.includes(rate);
+    return { text: str(g.text), rate: legacyLevel ? '' : rate, level: str(g.level) || (legacyLevel ? rate : '') };
   });
 }
 
@@ -187,8 +202,8 @@ export function carryOver(prev: Cb04 | null): Cb04 {
   if (!prev) return c;
   c.copay = prev.copay;
   c.guide_target = { ...prev.guide_target };
-  c.short_goals = prev.short_goals.map((g) => ({ text: g.text, rate: '' }));
-  c.long_goals = prev.long_goals.map((g) => ({ text: g.text, rate: '' }));
+  c.short_goals = prev.short_goals.map((g) => ({ text: g.text, rate: '', level: '' }));
+  c.long_goals = prev.long_goals.map((g) => ({ text: g.text, rate: '', level: '' }));
   c.prev_guidance = prev.guidance;
   return c;
 }
@@ -215,6 +230,52 @@ export function cb04MissingFields(r: Pick<LtcRecord, 'executed_content' | 'feedb
   if (c.interventions.includes('38') && !c.intervention_other.trim()) miss.push('其他介入項目內容');
   if (c.close_case === true && !c.close_summary.trim()) miss.push('結案報告');
   return miss;
+}
+
+/** 時間輸入:「1530」→「15:30」、「930」→「09:30」;其他格式原樣回傳 */
+export function normalizeTime(v: string): string {
+  const t = v.trim().replace(/[：.]/g, ':');
+  const m = /^(\d{1,2}):?(\d{2})$/.exec(t);
+  if (!m) return t;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh > 23 || mm > 59) return t;
+  return `${String(hh).padStart(2, '0')}:${m[2]}`;
+}
+
+/**
+ * 儲存前的「沒填欄位」清單(含選填欄位,供二次確認;不擋儲存)。
+ * 目標只列「有寫目標但沒選達成率/完成程度」,以及短期目標 1 沒寫。
+ */
+export function cb04BlankFields(r: Pick<LtcRecord, 'executed_content' | 'feedback' | 'completion'>, c: Cb04): string[] {
+  const out: string[] = [];
+  if (c.copay === null) out.push('自付額');
+  if (!r.completion?.trim()) out.push('復能目標達成情形');
+  if (!hasGuideTarget(c.guide_target)) out.push('指導對象');
+  const goalBlanks = (list: Cb04Goal[], term: string): void => {
+    list.forEach((g, i) => {
+      if (!g.text.trim()) { if (term === '短期' && i === 0) out.push('短期目標1'); return; }
+      if (!g.rate.trim()) out.push(`${term}目標${i + 1}的達成率`);
+      if (!g.level.trim()) out.push(`${term}目標${i + 1}的完成程度`);
+    });
+  };
+  goalBlanks(c.short_goals, '短期');
+  if (!c.long_goals.some((g) => g.text.trim())) out.push('長期目標');
+  goalBlanks(c.long_goals, '長期');
+  for (const x of CB04_STATUS_ITEMS) if (!c.status[x.key]) out.push(`個案狀態評估:${x.label}`);
+  if (!r.executed_content?.trim()) out.push('本次服務內容');
+  if (!r.feedback?.trim()) out.push('個案/案家回饋');
+  for (const x of CB04_LEARNING_ITEMS) if (!c.learning[x.key]) out.push(`學習成效:${x.label}`);
+  if (!c.guidance_effect.trim()) out.push('指導追蹤成效');
+  if (c.interventions.length === 0) out.push('介入項目');
+  if (c.interventions.includes('38') && !c.intervention_other.trim()) out.push('38 其他問題處理的內容');
+  if (!c.guidance.trim()) out.push('指導建議');
+  if (c.close_case === null) out.push('是否結案');
+  if (c.close_case === true && !c.close_summary.trim()) out.push('結案報告');
+  if (c.close_case !== true && !c.next_visit.date) out.push('下次訪視日期');
+  if (c.close_case !== true && !c.next_visit.time) out.push('下次訪視時間');
+  if (c.aux_eval === null) out.push('輔評');
+  return out;
 }
 
 // ───────────── 查核常見不符合原因的提醒(不擋上傳) ─────────────
@@ -266,7 +327,7 @@ export function cb04QualityWarnings(
     list.forEach((g, i) => {
       if (!g.text.trim()) return;
       if (!hasNumber(g.text)) out.push(`${term}目標${i + 1}沒有可量化的數字(次數、距離、時間或分數)`);
-      if (!g.rate.trim()) out.push(`${term}目標${i + 1}尚未選完成率`);
+      if (!g.level.trim()) out.push(`${term}目標${i + 1}尚未選完成程度(已完成__%)`);
     });
   };
   goalCheck(c.short_goals, '短期');
@@ -344,17 +405,26 @@ export function composeGoal(term: GoalTerm, p: GoalParts): string {
 // ───────────── 複製到照管系統 ─────────────
 
 /** 依表單順序整理成可貼上的文字(各段一行標題 + 內容) */
-export function cb04Sections(r: Pick<LtcRecord, 'executed_content' | 'completion' | 'feedback'>, c: Cb04): { label: string; text: string }[] {
-  const goalLines = (list: Cb04Goal[]): string =>
-    list.map((g, i) => (g.text.trim() ? `${i + 1}. ${goalWithRate(g)}` : '')).filter(Boolean).join('\n');
+export interface Cb04Section {
+  label: string;
+  /** 可複製貼到照管系統的文字 */
+  text: string;
+  /** 只顯示、不複製的補充(如照管系統下拉要選的達成率) */
+  hint?: string;
+}
+
+export function cb04Sections(r: Pick<LtcRecord, 'executed_content' | 'completion' | 'feedback'>, c: Cb04): Cb04Section[] {
+  // 每個目標各一段:照管系統每個目標是獨立的文字框 + 達成率下拉
+  const goalSecs = (list: Cb04Goal[], term: string): Cb04Section[] =>
+    list.map((g, i) => ({ label: `${term}目標${i + 1}`, text: goalWithRate(g), hint: g.rate ? `達成率:${g.rate}` : undefined }));
   const content = [r.executed_content?.trim() ?? '', r.feedback?.trim() ? `個案/案家回饋:${r.feedback.trim()}` : ''].filter(Boolean).join('\n');
   const ratingLine = (items: readonly { key: string; label: string }[], vals: Record<string, Rating3 | null>): string =>
     items.map((x) => (vals[x.key] ? `${x.label}:${RATING3_LABEL[vals[x.key] as Rating3]}` : '')).filter(Boolean).join('、');
   return [
     { label: '指導對象', text: guideTargetText(c.guide_target) },
     { label: '復能目標達成情形', text: r.completion ?? '' },
-    { label: '短期目標(1個月)', text: goalLines(c.short_goals) },
-    { label: '長期目標(3個月)', text: goalLines(c.long_goals) },
+    ...goalSecs(c.short_goals, '短期'),
+    ...goalSecs(c.long_goals, '長期'),
     { label: '個案狀態評估', text: ratingLine(CB04_STATUS_ITEMS, c.status) },
     { label: '本次服務內容', text: content },
     { label: '照顧者/個案學習成效', text: ratingLine(CB04_LEARNING_ITEMS, c.learning) },
@@ -366,5 +436,5 @@ export function cb04Sections(r: Pick<LtcRecord, 'executed_content' | 'completion
     { label: '是否結案', text: c.close_case === null ? '' : c.close_case ? '是' : '否' },
     { label: '結案報告', text: c.close_case ? c.close_summary : '' },
     { label: '輔評', text: c.aux_eval === null ? '' : c.aux_eval ? '是' : '否' },
-  ].filter((s) => s.text.trim() !== '');
+  ].filter((s): s is Cb04Section => s.text.trim() !== '');
 }
