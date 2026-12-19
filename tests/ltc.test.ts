@@ -16,7 +16,7 @@ const enc = (id: string, over: Partial<Encounter> = {}): Encounter => ({
 });
 const rec = (encId: string, over: Partial<LtcRecord> = {}): LtcRecord => ({
   id: `r-${encId}`, encounter_id: encId, care_goal_id: 'g1', staff_id: 's1', executed_content: '平衡訓練', completion: '完成 80%', feedback: null, quota_month: '2026-11',
-  submission_status: 0, created_at: T, updated_at: T, ...over,
+  submission_status: 0, cb04: null, created_at: T, updated_at: T, ...over,
 });
 const item = (id: string, e: Partial<Encounter> = {}, r: Partial<LtcRecord> | null = {}): LtcItem => ({ encounter: enc(id, e), record: r === null ? null : rec(id, r) });
 

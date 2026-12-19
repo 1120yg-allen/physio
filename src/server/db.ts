@@ -35,6 +35,15 @@ function encounterFrozenCondition(): string {
   return `OLD.signed_at IS NOT NULL AND (${diff} OR NOT (OLD.status = NEW.status OR (OLD.status = 'signed' AND NEW.status = 'submitted')))`;
 }
 
+/** 長照紀錄簽章鎖定:簽章後除申報狀態(submission_status)、updated_at 外任一欄位改動即擋下。欄位清單取自目前 schema。 */
+function ltcLockedUpdateTrigger(): string {
+  return `CREATE TRIGGER trg_ltc_records_locked_update BEFORE UPDATE ON ltc_records
+         WHEN EXISTS (SELECT 1 FROM encounters e WHERE e.id = OLD.encounter_id AND e.signed_at IS NOT NULL
+                        AND julianday(NEW.updated_at) > julianday(e.signed_at))
+              AND (${tableDef('ltc_records').columns.filter((c) => !['submission_status', 'updated_at'].includes(c.name)).map((c) => `OLD.${c.name} IS NOT NEW.${c.name}`).join(' OR ')})
+         BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可修改'); END`;
+}
+
 /** 依序執行的 migration。只能新增,不可修改既有項目。 */
 interface Migration {
   version: number;
@@ -149,11 +158,7 @@ const MIGRATIONS: readonly Migration[] = [
               AND EXISTS (SELECT 1 FROM encounters e WHERE e.id = NEW.encounter_id AND e.signed_at IS NOT NULL
                             AND julianday(NEW.updated_at) > julianday(e.signed_at))
          BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可新增內容'); END`,
-      `CREATE TRIGGER trg_ltc_records_locked_update BEFORE UPDATE ON ltc_records
-         WHEN EXISTS (SELECT 1 FROM encounters e WHERE e.id = OLD.encounter_id AND e.signed_at IS NOT NULL
-                        AND julianday(NEW.updated_at) > julianday(e.signed_at))
-              AND (${tableDef('ltc_records').columns.filter((c) => !['submission_status', 'updated_at'].includes(c.name)).map((c) => `OLD.${c.name} IS NOT NEW.${c.name}`).join(' OR ')})
-         BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可修改'); END`,
+      ltcLockedUpdateTrigger(),
     ],
     run: (db) => ensureColumns(db),
   },
@@ -205,6 +210,15 @@ const MIGRATIONS: readonly Migration[] = [
       createTableSql('trips'),
       'CREATE INDEX IF NOT EXISTS idx_trips_trip_date ON trips(trip_date)',
     ],
+  },
+  {
+    version: 11,
+    name: '長照紀錄改 CB04 服務紀錄排版:ltc_records.cb04,並把新欄位納入簽章鎖定',
+    sql: [
+      'DROP TRIGGER IF EXISTS trg_ltc_records_locked_update',
+      ltcLockedUpdateTrigger(),
+    ],
+    run: (db) => ensureColumns(db),
   },
 ];
 
