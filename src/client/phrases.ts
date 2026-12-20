@@ -66,8 +66,8 @@ export async function viewPhrases(ctx: ViewCtx): Promise<void> {
       h('div', { className: 'row' }, h('div', { className: 'grow' }, add), h('button', { onclick: () => void doAdd() }, '新增')),
       msg);
   });
-  ctx.layout('SOAP 常用句', [
-    h('p', { className: 'muted' }, '寫 SOAP 時,欄位下方會出現這些片語,點一下就帶入。也可以在寫 SOAP 時按「＋存成常用句」直接加入。'),
+  ctx.layout('常用句與選項', [
+    h('p', { className: 'muted' }, '寫紀錄時,欄位下方會出現這些片語,點一下就帶入。也可以在寫紀錄時按「＋存成常用句」直接加入。「長照選項」是長照紀錄下拉選單裡,照管系統原有選項之外你自己加的選項。'),
     ...cards,
   ], '#/library');
   await ctx.refreshStatus();

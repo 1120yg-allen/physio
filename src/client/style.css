@@ -245,3 +245,6 @@ details.goalhelper { margin: 6px 0 0; }
 .blank-confirm li { break-inside: avoid; }
 .blank-confirm .row button { flex: 1; min-height: 48px; }
 @media (max-width: 420px) { .blank-confirm ul { columns: 1; } }
+
+/* 下拉 + 自己輸入 */
+.combo .combo-custom { margin-top: 6px; align-items: center; gap: 6px; }

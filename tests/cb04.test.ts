@@ -128,6 +128,16 @@ describe('CB04 資料結構', () => {
     expect(textSimilarity('步態訓練', '用藥衛教')).toBe(0);
   });
 
+  it('自訂介入項目:接在表單項目後面,去重、去空白;有自訂項目就不算沒填', () => {
+    const c = normalizeCb04({ interventions: ['07'], custom_interventions: [' 呼吸訓練 ', '呼吸訓練', '', 3, '吞嚥衛教'] });
+    expect(c.custom_interventions).toEqual(['呼吸訓練', '吞嚥衛教']);
+    expect(interventionText(c)).toBe('07 移位訓練、呼吸訓練、吞嚥衛教');
+    const only = emptyCb04();
+    only.custom_interventions = ['呼吸訓練'];
+    expect(cb04BlankFields({ executed_content: null, feedback: null, completion: null }, only)).not.toContain('介入項目');
+    expect(carryOver(c).custom_interventions).toEqual([]);
+  });
+
   it('文字輸出:指導對象、介入項目、民國日期', () => {
     const c = filled();
     expect(guideTargetText(c.guide_target)).toBe('個案、家屬:女兒');

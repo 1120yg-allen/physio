@@ -47,6 +47,8 @@ export interface Cb04 {
   interventions: string[];
   /** 38 其他問題處理的內容 */
   intervention_other: string;
+  /** 治療師自己加的介入項目(表單清單以外) */
+  custom_interventions: string[];
   /** 指導建議 */
   guidance: string;
   next_visit: { date: string; time: string };
@@ -139,6 +141,7 @@ export function emptyCb04(): Cb04 {
     guidance_effect: '',
     interventions: [],
     intervention_other: '',
+    custom_interventions: [],
     guidance: '',
     next_visit: { date: '', time: '' },
     close_case: null,
@@ -185,6 +188,9 @@ export function normalizeCb04(raw: unknown): Cb04 {
     guidance_effect: str(raw.guidance_effect),
     interventions: Array.isArray(raw.interventions) ? raw.interventions.filter((c): c is string => typeof c === 'string' && known.has(c)) : [],
     intervention_other: str(raw.intervention_other),
+    custom_interventions: Array.isArray(raw.custom_interventions)
+      ? [...new Set(raw.custom_interventions.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean))]
+      : [],
     guidance: str(raw.guidance),
     next_visit: { date: str(nv.date), time: str(nv.time) },
     close_case: triBool(raw.close_case),
@@ -267,7 +273,7 @@ export function cb04BlankFields(r: Pick<LtcRecord, 'executed_content' | 'feedbac
   if (!r.feedback?.trim()) out.push('個案/案家回饋');
   for (const x of CB04_LEARNING_ITEMS) if (!c.learning[x.key]) out.push(`學習成效:${x.label}`);
   if (!c.guidance_effect.trim()) out.push('指導追蹤成效');
-  if (c.interventions.length === 0) out.push('介入項目');
+  if (c.interventions.length === 0 && c.custom_interventions.length === 0) out.push('介入項目');
   if (c.interventions.includes('38') && !c.intervention_other.trim()) out.push('38 其他問題處理的內容');
   if (!c.guidance.trim()) out.push('指導建議');
   if (c.close_case === null) out.push('是否結案');
@@ -348,9 +354,11 @@ export function cb04QualityWarnings(
 }
 
 export function interventionText(c: Cb04): string {
-  return CB04_INTERVENTIONS.filter((x) => c.interventions.includes(x.code))
-    .map((x) => (x.code === '38' && c.intervention_other.trim() ? `${x.code} ${x.label}(${c.intervention_other.trim()})` : `${x.code} ${x.label}`))
-    .join('、');
+  return [
+    ...CB04_INTERVENTIONS.filter((x) => c.interventions.includes(x.code))
+      .map((x) => (x.code === '38' && c.intervention_other.trim() ? `${x.code} ${x.label}(${c.intervention_other.trim()})` : `${x.code} ${x.label}`)),
+    ...c.custom_interventions,
+  ].join('、');
 }
 
 /** 專業服務(CB 碼)本次與上次訪視須間隔至少 7 日 */

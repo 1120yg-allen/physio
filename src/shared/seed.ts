@@ -108,6 +108,12 @@ export const PHRASE_FIELDS: Record<string, string> = {
   referral: '轉介/照會',
   ltc_content: '長照:本次服務內容',
   ltc_guidance: '長照:指導建議',
+  // 長照 CB04 下拉選單的自訂選項(照管系統原有選項之外,自己加的)
+  ltc_opt_completion: '長照選項:復能目標達成情形',
+  ltc_opt_rate: '長照選項:目標達成率',
+  ltc_opt_level: '長照選項:完成程度',
+  ltc_opt_effect: '長照選項:指導追蹤成效',
+  ltc_opt_intervention: '長照選項:自訂介入項目',
 };
 
 const SEED_PHRASE_TEXT: Record<string, string[]> = {

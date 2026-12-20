@@ -6,7 +6,8 @@ import {
   type Cb04, type Cb04Goal, type GoalParts, type GoalTerm, type Rating3,
 } from '../shared/cb04';
 import { LTC_CODES, LTC_CODE_LIST, SUBMISSION_STATUS, canCorrect, canTransition, daysBetween, deadlines, blockedIds, type PrecheckIssue, CHECK_NAMES } from '../shared/ltc';
-import type { Encounter, Goal, Location, LtcRecord, Patient } from '../shared/schema';
+import type { Encounter, Goal, Location, LtcRecord, Patient, Phrase } from '../shared/schema';
+import type { DataService } from '../shared/service';
 import { todayTaipei } from '../shared/time';
 import { h } from './dom';
 import { phraseBox } from './phrases';
@@ -48,13 +49,48 @@ export function confirmBlanks(blanks: string[], action: string, warn?: string): 
 const field = (label: string, ...els: (Node | null)[]): HTMLElement => h('div', null, h('label', { className: 'f' }, label), ...els);
 const section = (title: string, ...kids: (Node | null | string)[]): HTMLElement => h('section', { className: 'card sec cb04' }, h('h2', null, title), ...kids);
 
-/** 照管系統的下拉選項;舊資料的自由文字保留成一個選項,不會被清掉 */
-function selectInput(value: string, options: readonly string[], placeholder: string, onChange: (v: string) => void): HTMLSelectElement {
-  const sel = h('select', null, h('option', { value: '' }, placeholder), options.map((o) => h('option', { value: o }, o)));
-  if (value && !options.includes(value)) sel.append(h('option', { value }, value));
-  sel.value = value;
-  sel.addEventListener('change', () => onChange(sel.value));
-  return sel;
+const CUSTOM = '__custom__';
+
+/**
+ * 下拉選單 + 自由輸入:照管系統原有選項、自己加的選項(存在常用句庫的 optField),
+ * 最後一項「✎ 自己輸入…」可直接打字,並可「＋存成選項」下次直接選。
+ */
+function comboSelect(svc: DataService, all: Phrase[], optField: string, defaults: readonly string[], value: string, placeholder: string, onChange: (v: string) => void): HTMLElement {
+  const own = (): string[] => all.filter((p) => p.field === optField && !defaults.includes(p.text)).map((p) => p.text);
+  const sel = h('select');
+  const text = h('input', { type: 'text', placeholder: '自己輸入內容', lang: 'zh-TW', autocomplete: 'off' });
+  const save = h('button', { type: 'button', className: 'chip add' }, '＋存成選項');
+  const customRow = h('div', { className: 'row combo-custom' }, h('div', { className: 'grow' }, text), save);
+  const fill = (cur: string): void => {
+    const list = [...defaults, ...own()];
+    sel.replaceChildren(
+      h('option', { value: '' }, placeholder),
+      ...defaults.map((o) => h('option', { value: o }, o)),
+      ...own().map((o) => h('option', { value: o }, `${o}(自訂)`)),
+      h('option', { value: CUSTOM }, '✎ 自己輸入…'));
+    if (!cur) { sel.value = ''; customRow.hidden = true; return; }
+    if (list.includes(cur)) { sel.value = cur; customRow.hidden = true; return; }
+    sel.value = CUSTOM; text.value = cur; customRow.hidden = false;
+  };
+  sel.addEventListener('change', () => {
+    if (sel.value === CUSTOM) { customRow.hidden = false; text.focus(); onChange(text.value.trim()); return; }
+    customRow.hidden = true;
+    onChange(sel.value);
+  });
+  text.addEventListener('input', () => onChange(text.value.trim()));
+  save.addEventListener('click', () => {
+    const v = text.value.trim();
+    if (!v) { save.textContent = '先輸入內容'; return; }
+    void svc.addPhrase(optField, v).then((p) => {
+      if (!all.some((x) => x.id === p.id)) all.push(p);
+      fill(v);
+      onChange(v);
+      save.textContent = '已存成選項';
+      setTimeout(() => { save.textContent = '＋存成選項'; }, 1500);
+    });
+  });
+  fill(value);
+  return h('div', { className: 'combo' }, sel, customRow);
 }
 
 function textArea(value: string, placeholder: string, onInput: (v: string) => void): HTMLTextAreaElement {
@@ -184,7 +220,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     intervalLine,
     h('div', { className: 'grid2' },
       field('自付額(元)', copay),
-      field('復能目標達成情形', selectInput(completion, REABLEMENT_OPTIONS, '選擇達成情形…', (v) => { completion = v; }))),
+      field('復能目標達成情形', comboSelect(svc, phrases, 'ltc_opt_completion', REABLEMENT_OPTIONS, completion, '選擇達成情形…', (v) => { completion = v; }))),
     field('指導對象 *',
       h('div', { className: 'chips' },
         toggleChip('個案', gt.patient, (v) => { gt.patient = v; }),
@@ -205,8 +241,8 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
         h('div', { className: 'top' }, h('span', { className: 'nm' }, `目標 ${i + 1}`)),
         ta,
         h('div', { className: 'grid2' },
-          field('達成率', selectInput(g.rate, GOAL_RATE_OPTIONS, '選擇達成率…', (v) => { g.rate = v; }), prevHint(same ? pg!.rate : '')),
-          field('完成程度(已完成__%)', selectInput(g.level, GOAL_LEVEL_OPTIONS, '選擇完成程度…', (v) => { g.level = v; }), prevHint(same ? pg!.level : ''))),
+          field('達成率', comboSelect(svc, phrases, 'ltc_opt_rate', GOAL_RATE_OPTIONS, g.rate, '選擇達成率…', (v) => { g.rate = v; }), prevHint(same ? pg!.rate : '')),
+          field('完成程度(已完成__%)', comboSelect(svc, phrases, 'ltc_opt_level', GOAL_LEVEL_OPTIONS, g.level, '選擇完成程度…', (v) => { g.level = v; }), prevHint(same ? pg!.level : ''))),
         goalHelper(term, (t) => { ta.value = t; g.text = t; }));
     });
   const fromGoals = goals.length
@@ -252,7 +288,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   const secLearn = section('照顧者/個案學習成效',
     h('div', { className: 'grid2' }, CB04_LEARNING_ITEMS.map((x) => field(x.label, rating3(c.learning[x.key], (v) => { c.learning[x.key] = v; })))),
     field('前次指導追蹤', prevG, prevCb?.guidance ? h('div', { className: 'muted' }, '已帶入上次的「指導建議」') : null),
-    field('指導追蹤成效', selectInput(c.guidance_effect, GUIDANCE_EFFECT_OPTIONS, '選擇成效…', (v) => { c.guidance_effect = v; })),
+    field('指導追蹤成效', comboSelect(svc, phrases, 'ltc_opt_effect', GUIDANCE_EFFECT_OPTIONS, c.guidance_effect, '選擇成效…', (v) => { c.guidance_effect = v; })),
   );
 
   // ── 介入項目 ──
@@ -262,9 +298,38 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     c.interventions = on ? [...new Set([...c.interventions, codeV])] : c.interventions.filter((x) => x !== codeV);
     c.interventions.sort();
   };
+  // 自訂介入項目:存在常用句庫(ltc_opt_intervention),下次直接勾;本次勾的記在 c.custom_interventions
+  const setCustom = (label: string, on: boolean): void => {
+    c.custom_interventions = on ? [...new Set([...c.custom_interventions, label])] : c.custom_interventions.filter((x) => x !== label);
+  };
+  const ownIv = (): string[] => [...new Set([
+    ...phrases.filter((p) => p.field === 'ltc_opt_intervention').map((p) => p.text),
+    ...c.custom_interventions,
+  ])];
+  const customChips = h('div', { className: 'chips' }, ownIv().map((t) => toggleChip(t, c.custom_interventions.includes(t), (v) => setCustom(t, v))));
+  const newIv = h('input', { type: 'text', placeholder: '例:呼吸訓練、吞嚥衛教', lang: 'zh-TW', autocomplete: 'off' });
+  const addIv = h('button', { type: 'button' }, '＋新增');
+  const doAddIv = (): void => {
+    const t = newIv.value.trim();
+    if (!t) return;
+    newIv.value = '';
+    if (!c.custom_interventions.includes(t)) {
+      setCustom(t, true);
+      if (![...customChips.children].some((b) => b.textContent === t)) customChips.append(toggleChip(t, true, (v) => setCustom(t, v)));
+      else for (const b of customChips.children) if (b.textContent === t) b.classList.add('on');
+    }
+    void svc.addPhrase('ltc_opt_intervention', t).then((p) => { if (!phrases.some((x) => x.id === p.id)) phrases.push(p); });
+    newIv.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  addIv.addEventListener('click', doAddIv);
+  newIv.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); doAddIv(); } });
   const secIv = section('介入項目(請勾選)',
     h('div', { className: 'chips' }, CB04_INTERVENTIONS.map((x) => toggleChip(`${x.code} ${x.label}`, c.interventions.includes(x.code), (v) => setIv(x.code, v)))),
-    field('38 其他問題處理', other));
+    field('38 其他問題處理', other),
+    h('h3', null, '我的介入項目'),
+    h('p', { className: 'muted' }, '表單清單以外的項目可以自己加,加過的會留著,下次直接勾。可在「常用句與選項」頁刪除。'),
+    customChips,
+    h('div', { className: 'row' }, h('div', { className: 'grow' }, newIv), addIv));
 
   // ── 指導紀錄 ──
   const guidance = textArea(c.guidance, '請填寫指導內容與建議', (v) => { c.guidance = v; });
