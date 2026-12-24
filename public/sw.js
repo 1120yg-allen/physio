@@ -1,7 +1,7 @@
 // Service Worker:讓 App 在無網路時仍可開啟(C4)。
 // 只快取程式與頁面資源;API 一律不經過快取,個案資料只存在 IndexedDB。
 // 所有路徑都相對於 SW 所在的範圍(scope),因此放在網站根目錄或子路徑(如 GitHub Pages 的 /physio/)都能運作。
-const CACHE = 'physio-shell-v2';
+const CACHE = 'physio-shell-v3';
 const SCOPE = self.registration.scope;
 const at = (p) => new URL(p, SCOPE).href;
 

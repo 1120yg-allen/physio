@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GOAL_LEVEL_OPTIONS, GOAL_RATE_OPTIONS, REABLEMENT_OPTIONS, carryOver, cb04BlankFields, cb04MissingFields, cb04QualityWarnings, cb04Sections, composeGoal, emptyCb04, goalWithRate, guideTargetText, interventionText, normalizeCb04, normalizeTime, ratePercent, rocDate, textSimilarity, type Cb04,
+  GOAL_LEVEL_OPTIONS, GOAL_RATE_OPTIONS, REABLEMENT_OPTIONS, carryOver, cb04BlankFields, cb04MissingFields, cb04QualityWarnings, cb04Sections, composeGoal, emptyCb04, goalWithRate, guideTargetText, interventionText, normalizeCb04, normalizeTime, ratePercent, composeContent, composeGuidance, referralOverdue, vitalsText, vitalsWarnings, workdaysBetween, rocDate, textSimilarity, type Cb04,
 } from '../src/shared/cb04';
 import { ltcMissingFields, precheck, type LtcContext, type LtcItem } from '../src/shared/ltc';
 import { migrate, SqliteRepo } from '../src/server/db';
@@ -136,6 +136,44 @@ describe('CB04 資料結構', () => {
     only.custom_interventions = ['呼吸訓練'];
     expect(cb04BlankFields({ executed_content: null, feedback: null, completion: null }, only)).not.toContain('介入項目');
     expect(carryOver(c).custom_interventions).toEqual([]);
+  });
+
+  it('客觀量測:文字與合理範圍提醒', () => {
+    const c = emptyCb04();
+    c.vitals = { bp_sys: 120, bp_dia: 80, hr: 72, spo2: 98, pain: 3 };
+    expect(vitalsText(c.vitals)).toBe('血壓 120/80 mmHg、心跳 72 次/分、血氧 98%、疼痛 3/10');
+    expect(vitalsWarnings(c.vitals)).toEqual([]);
+    expect(vitalsWarnings({ bp_sys: 120, bp_dia: null, hr: 300, spo2: 101, pain: 11 })).toEqual(['血壓請同時填收縮壓與舒張壓', '心跳數值不太合理,請再確認', '血氧應在 50–100%', '疼痛分數應在 0–10']);
+    expect(normalizeCb04({ vitals: { bp_sys: '120', hr: 70 } }).vitals).toEqual({ bp_sys: null, bp_dia: null, hr: 70, spo2: null, pain: null });
+  });
+
+  it('自訂欄位:去重、沿用名稱清空值、空值列入沒填、複製在「其他紀錄」', () => {
+    const c = normalizeCb04({ extra: [{ name: ' 步行距離 ', value: '10 公尺' }, { name: '步行距離', value: 'x' }, { name: 'TUG', value: '' }, { name: '' }] });
+    expect(c.extra).toEqual([{ name: '步行距離', value: '10 公尺' }, { name: 'TUG', value: '' }]);
+    expect(carryOver(c).extra).toEqual([{ name: '步行距離', value: '' }, { name: 'TUG', value: '' }]);
+    expect(cb04BlankFields({ executed_content: 'x', feedback: 'y', completion: 'z' }, c)).toContain('自訂欄位:TUG');
+    expect(cb04Sections({ executed_content: 'x', completion: null, feedback: null }, c).find((s) => s.label === '其他紀錄')!.text).toBe('步行距離:10 公尺');
+  });
+
+  it('照會時效:7 個工作天(扣週末),逾時須寫說明', () => {
+    expect(workdaysBetween('2026-12-18', '2026-12-21')).toBe(1); // 週五 → 週一
+    expect(workdaysBetween('2026-12-01', '2026-12-10')).toBe(7);
+    expect(workdaysBetween('2026-12-10', '2026-12-01')).toBe(0);
+    const c = emptyCb04();
+    c.referral_date = '2026-12-01';
+    expect(referralOverdue(c, '2026-12-10')).toBe(false);
+    expect(referralOverdue(c, '2026-12-11')).toBe(true);
+    const f = { executed_content: 'x', feedback: 'y' };
+    expect(cb04MissingFields(f, c, '2026-12-11')).toContain('照會逾時說明');
+    c.delay_note = '個案住院中';
+    expect(cb04MissingFields(f, c, '2026-12-11')).not.toContain('照會逾時說明');
+    expect(cb04Sections({ ...f, completion: null }, c).find((s) => s.label === '照會逾時說明')!.text).toBe('照會日期 115/12/01:個案住院中');
+  });
+
+  it('撰寫小幫手:服務內容三段、指導建議四要素', () => {
+    expect(composeContent({ finding: '坐到站需扶扶手。', done: '坐到站 10 下 × 2 組', response: '' })).toBe('評估:坐到站需扶扶手。執行:坐到站 10 下 × 2 組。');
+    expect(composeGuidance({ what: '練習坐到站', freq: '每天 3 回', who: '女兒', caution: '頭暈就休息' })).toBe('練習坐到站,每天 3 回,由女兒協助。注意:頭暈就休息。');
+    expect(composeGuidance({ what: '', freq: 'x', who: 'y', caution: 'z' })).toBe('');
   });
 
   it('文字輸出:指導對象、介入項目、民國日期', () => {

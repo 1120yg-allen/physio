@@ -114,6 +114,7 @@ export const PHRASE_FIELDS: Record<string, string> = {
   ltc_opt_level: '長照選項:完成程度',
   ltc_opt_effect: '長照選項:指導追蹤成效',
   ltc_opt_intervention: '長照選項:自訂介入項目',
+  ltc_opt_field: '長照選項:自訂欄位',
 };
 
 const SEED_PHRASE_TEXT: Record<string, string[]> = {

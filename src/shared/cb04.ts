@@ -28,6 +28,22 @@ export interface Cb04GuideTarget {
   other_note: string;
 }
 
+/** 客觀量測(選填):讓第三者看得懂個案這次的狀況 */
+export interface Cb04Vitals {
+  bp_sys: number | null;
+  bp_dia: number | null;
+  hr: number | null;
+  spo2: number | null;
+  /** 疼痛分數 0–10 */
+  pain: number | null;
+}
+
+/** 治療師自訂欄位(欄位名稱存在常用句庫,值存在每筆紀錄) */
+export interface Cb04Extra {
+  name: string;
+  value: string;
+}
+
 export interface Cb04 {
   v: 1;
   /** 自付額(元) */
@@ -38,7 +54,12 @@ export interface Cb04 {
   /** 長期目標(3 個月)3 條 */
   long_goals: Cb04Goal[];
   status: { mental: Rating3 | null; stamina: Rating3 | null; cooperation: Rating3 | null; execution: Rating3 | null };
+  /** 個案狀態評估的補充說明 */
+  status_note: string;
+  vitals: Cb04Vitals;
   learning: { cooperation: Rating3 | null; return_demo: Rating3 | null };
+  /** 學習成效的補充說明 */
+  learning_note: string;
   /** 前次指導追蹤 */
   prev_guidance: string;
   /** 指導追蹤成效 */
@@ -57,6 +78,12 @@ export interface Cb04 {
   close_summary: string;
   /** 輔評(輔具評估) */
   aux_eval: boolean | null;
+  /** 自訂欄位 */
+  extra: Cb04Extra[];
+  /** 照會日期(第一次訪視填,用來檢查是否逾 7 個工作天) */
+  referral_date: string;
+  /** 照會逾時說明 */
+  delay_note: string;
 }
 
 export const CB04_STATUS_ITEMS: readonly { key: keyof Cb04['status']; label: string }[] = [
@@ -136,7 +163,10 @@ export function emptyCb04(): Cb04 {
     short_goals: emptyGoals(),
     long_goals: emptyGoals(),
     status: { mental: null, stamina: null, cooperation: null, execution: null },
+    status_note: '',
+    vitals: { bp_sys: null, bp_dia: null, hr: null, spo2: null, pain: null },
     learning: { cooperation: null, return_demo: null },
+    learning_note: '',
     prev_guidance: '',
     guidance_effect: '',
     interventions: [],
@@ -147,6 +177,9 @@ export function emptyCb04(): Cb04 {
     close_case: null,
     close_summary: '',
     aux_eval: null,
+    extra: [],
+    referral_date: '',
+    delay_note: '',
   };
 }
 
@@ -154,6 +187,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const bool = (v: unknown): boolean => v === true;
 const triBool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const rating = (v: unknown): Rating3 | null => (v === 'good' || v === 'fair' || v === 'poor' ? v : null);
 
 function goals(v: unknown): Cb04Goal[] {
@@ -175,6 +209,16 @@ export function normalizeCb04(raw: unknown): Cb04 {
   const st = isObj(raw.status) ? raw.status : {};
   const le = isObj(raw.learning) ? raw.learning : {};
   const nv = isObj(raw.next_visit) ? raw.next_visit : {};
+  const vt = isObj(raw.vitals) ? raw.vitals : {};
+  const seen = new Set<string>();
+  const extra: Cb04Extra[] = [];
+  for (const x of Array.isArray(raw.extra) ? raw.extra : []) {
+    if (!isObj(x)) continue;
+    const name = str(x.name).trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    extra.push({ name, value: str(x.value) });
+  }
   const known = new Set(CB04_INTERVENTIONS.map((x) => x.code));
   return {
     v: 1,
@@ -183,7 +227,10 @@ export function normalizeCb04(raw: unknown): Cb04 {
     short_goals: goals(raw.short_goals),
     long_goals: goals(raw.long_goals),
     status: { mental: rating(st.mental), stamina: rating(st.stamina), cooperation: rating(st.cooperation), execution: rating(st.execution) },
+    status_note: str(raw.status_note),
+    vitals: { bp_sys: num(vt.bp_sys), bp_dia: num(vt.bp_dia), hr: num(vt.hr), spo2: num(vt.spo2), pain: num(vt.pain) },
     learning: { cooperation: rating(le.cooperation), return_demo: rating(le.return_demo) },
+    learning_note: str(raw.learning_note),
     prev_guidance: str(raw.prev_guidance),
     guidance_effect: str(raw.guidance_effect),
     interventions: Array.isArray(raw.interventions) ? raw.interventions.filter((c): c is string => typeof c === 'string' && known.has(c)) : [],
@@ -196,6 +243,9 @@ export function normalizeCb04(raw: unknown): Cb04 {
     close_case: triBool(raw.close_case),
     close_summary: str(raw.close_summary),
     aux_eval: triBool(raw.aux_eval),
+    extra,
+    referral_date: str(raw.referral_date),
+    delay_note: str(raw.delay_note),
   };
 }
 
@@ -211,6 +261,8 @@ export function carryOver(prev: Cb04 | null): Cb04 {
   c.short_goals = prev.short_goals.map((g) => ({ text: g.text, rate: '', level: '' }));
   c.long_goals = prev.long_goals.map((g) => ({ text: g.text, rate: '', level: '' }));
   c.prev_guidance = prev.guidance;
+  // 自訂欄位沿用名稱,值清空
+  c.extra = prev.extra.map((x) => ({ name: x.name, value: '' }));
   return c;
 }
 
@@ -226,7 +278,7 @@ export function guideTargetText(t: Cb04GuideTarget): string {
 }
 
 /** CB04 排版的必填欄位(紀錄有 cb04 時取代舊版的「照顧目標/完成度」要求) */
-export function cb04MissingFields(r: Pick<LtcRecord, 'executed_content' | 'feedback'>, c: Cb04): string[] {
+export function cb04MissingFields(r: Pick<LtcRecord, 'executed_content' | 'feedback'>, c: Cb04, serviceDate?: string): string[] {
   const miss: string[] = [];
   if (!hasGuideTarget(c.guide_target)) miss.push('指導對象');
   if (!c.short_goals.some((g) => g.text.trim())) miss.push('短期目標');
@@ -235,7 +287,73 @@ export function cb04MissingFields(r: Pick<LtcRecord, 'executed_content' | 'feedb
   if (!c.guidance.trim()) miss.push('指導建議');
   if (c.interventions.includes('38') && !c.intervention_other.trim()) miss.push('其他介入項目內容');
   if (c.close_case === true && !c.close_summary.trim()) miss.push('結案報告');
+  if (serviceDate && referralOverdue(c, serviceDate) && !c.delay_note.trim()) miss.push('照會逾時說明');
   return miss;
+}
+
+// ───────────── 照會時效(照會後 7 個工作天內要第一次訪視,逾時要說明) ─────────────
+
+export const REFERRAL_MAX_WORKDAYS = 7;
+
+/** from 隔天起算到 to(含)之間的工作天數(週一到週五;國定假日無法自動判斷) */
+export function workdaysBetween(from: string, to: string): number {
+  const a = new Date(`${from}T00:00:00Z`);
+  const b = new Date(`${to}T00:00:00Z`);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || b <= a) return 0;
+  let n = 0;
+  for (const d = new Date(a); d < b;) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const w = d.getUTCDay();
+    if (w !== 0 && w !== 6) n++;
+  }
+  return n;
+}
+
+export const referralOverdue = (c: Pick<Cb04, 'referral_date'>, serviceDate: string): boolean =>
+  !!c.referral_date && workdaysBetween(c.referral_date, serviceDate) > REFERRAL_MAX_WORKDAYS;
+
+// ───────────── 撰寫小幫手:服務內容、指導建議 ─────────────
+
+export interface ContentParts { finding: string; done: string; response: string }
+/** 三段組成本次服務內容:評估發現 → 執行內容 → 個案反應 */
+export function composeContent(p: ContentParts): string {
+  return [
+    p.finding.trim() ? `評估:${trimEnd(p.finding)}。` : '',
+    p.done.trim() ? `執行:${trimEnd(p.done)}。` : '',
+    p.response.trim() ? `個案反應:${trimEnd(p.response)}。` : '',
+  ].join('');
+}
+
+export interface GuidanceParts { what: string; freq: string; who: string; caution: string }
+/** 指導建議:做什麼、頻率、誰協助、注意事項 */
+export function composeGuidance(p: GuidanceParts): string {
+  if (!p.what.trim()) return '';
+  const head = [trimEnd(p.what), p.freq.trim() ? trimEnd(p.freq) : '', p.who.trim() ? `由${trimEnd(p.who)}協助` : ''].filter(Boolean).join(',');
+  return `${head}。${p.caution.trim() ? `注意:${trimEnd(p.caution)}。` : ''}`;
+}
+
+const trimEnd = (s: string): string => s.trim().replace(/[，,。.;;]+$/u, '');
+
+/** 客觀量測文字:「血壓 120/80 mmHg、心跳 72 次/分、血氧 98%、疼痛 3/10」 */
+export function vitalsText(v: Cb04Vitals): string {
+  return [
+    v.bp_sys !== null && v.bp_dia !== null ? `血壓 ${v.bp_sys}/${v.bp_dia} mmHg` : '',
+    v.hr !== null ? `心跳 ${v.hr} 次/分` : '',
+    v.spo2 !== null ? `血氧 ${v.spo2}%` : '',
+    v.pain !== null ? `疼痛 ${v.pain}/10` : '',
+  ].filter(Boolean).join('、');
+}
+
+/** 客觀量測的合理範圍(超出只提醒,不擋) */
+export function vitalsWarnings(v: Cb04Vitals): string[] {
+  const out: string[] = [];
+  if (v.bp_sys !== null && (v.bp_sys < 60 || v.bp_sys > 250)) out.push('收縮壓數值不太合理,請再確認');
+  if (v.bp_dia !== null && (v.bp_dia < 30 || v.bp_dia > 150)) out.push('舒張壓數值不太合理,請再確認');
+  if ((v.bp_sys === null) !== (v.bp_dia === null)) out.push('血壓請同時填收縮壓與舒張壓');
+  if (v.hr !== null && (v.hr < 30 || v.hr > 220)) out.push('心跳數值不太合理,請再確認');
+  if (v.spo2 !== null && (v.spo2 < 50 || v.spo2 > 100)) out.push('血氧應在 50–100%');
+  if (v.pain !== null && (v.pain < 0 || v.pain > 10)) out.push('疼痛分數應在 0–10');
+  return out;
 }
 
 /** 時間輸入:「1530」→「15:30」、「930」→「09:30」;其他格式原樣回傳 */
@@ -281,6 +399,7 @@ export function cb04BlankFields(r: Pick<LtcRecord, 'executed_content' | 'feedbac
   if (c.close_case !== true && !c.next_visit.date) out.push('下次訪視日期');
   if (c.close_case !== true && !c.next_visit.time) out.push('下次訪視時間');
   if (c.aux_eval === null) out.push('輔評');
+  for (const x of c.extra) if (!x.value.trim()) out.push(`自訂欄位:${x.name}`);
   return out;
 }
 
@@ -340,6 +459,7 @@ export function cb04QualityWarnings(
   goalCheck(c.long_goals, '長期');
   const content = r.executed_content?.trim() ?? '';
   if (content && plain(content).length < MIN_CONTENT_CHARS) out.push(`本次服務內容只有 ${plain(content).length} 字,建議寫出評估發現、做了什麼、個案反應,讓第三者看得懂`);
+  out.push(...vitalsWarnings(c.vitals));
   const guidance = c.guidance.trim();
   if (guidance && plain(guidance).length < MIN_GUIDANCE_CHARS) out.push('指導建議可再加細節:做什麼、每天幾次、誰協助、注意事項');
   if (prev) {
@@ -429,13 +549,16 @@ export function cb04Sections(r: Pick<LtcRecord, 'executed_content' | 'completion
   const ratingLine = (items: readonly { key: string; label: string }[], vals: Record<string, Rating3 | null>): string =>
     items.map((x) => (vals[x.key] ? `${x.label}:${RATING3_LABEL[vals[x.key] as Rating3]}` : '')).filter(Boolean).join('、');
   return [
+    { label: '照會逾時說明', text: c.delay_note.trim() ? `照會日期 ${c.referral_date ? rocDate(c.referral_date) : ''}:${c.delay_note.trim()}` : '' },
     { label: '指導對象', text: guideTargetText(c.guide_target) },
     { label: '復能目標達成情形', text: r.completion ?? '' },
     ...goalSecs(c.short_goals, '短期'),
     ...goalSecs(c.long_goals, '長期'),
-    { label: '個案狀態評估', text: ratingLine(CB04_STATUS_ITEMS, c.status) },
+    { label: '個案狀態評估', text: [ratingLine(CB04_STATUS_ITEMS, c.status), c.status_note.trim()].filter(Boolean).join('\n') },
+    { label: '客觀量測', text: vitalsText(c.vitals) },
     { label: '本次服務內容', text: content },
-    { label: '照顧者/個案學習成效', text: ratingLine(CB04_LEARNING_ITEMS, c.learning) },
+    { label: '其他紀錄', text: c.extra.filter((x) => x.value.trim()).map((x) => `${x.name}:${x.value.trim()}`).join('\n') },
+    { label: '照顧者/個案學習成效', text: [ratingLine(CB04_LEARNING_ITEMS, c.learning), c.learning_note.trim()].filter(Boolean).join('\n') },
     { label: '前次指導追蹤', text: c.prev_guidance },
     { label: '指導追蹤成效', text: c.guidance_effect },
     { label: '介入項目', text: interventionText(c) },

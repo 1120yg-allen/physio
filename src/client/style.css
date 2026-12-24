@@ -248,3 +248,6 @@ details.goalhelper { margin: 6px 0 0; }
 
 /* 下拉 + 自己輸入 */
 .combo .combo-custom { margin-top: 6px; align-items: center; gap: 6px; }
+
+/* 新版本提醒 */
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 60; min-height: 48px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-ink); border: 2px solid var(--warn-line); font-size: 16px; }

@@ -773,6 +773,13 @@ async function main(): Promise<void> {
   void doSync();
 
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    // 有新版本接手時提醒重新整理(不自動重整,以免打斷正在寫的紀錄)
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || document.querySelector('.update-bar')) return;
+      const bar = h('button', { type: 'button', className: 'update-bar', onclick: () => location.reload() }, '已有新版本,存好紀錄後點這裡重新整理');
+      document.body.append(bar);
+    });
     void navigator.serviceWorker.register('./sw.js').catch(() => undefined);
   }
 }

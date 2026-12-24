@@ -2,8 +2,8 @@
 // 畫面含個案姓名與服務內容,不寫 log。
 import {
   ASSIST_LEVELS, CB04_INTERVENTIONS, CB04_LEARNING_ITEMS, CB04_STATUS_ITEMS, CB_MIN_INTERVAL_DAYS, GOAL_LEVEL_OPTIONS, GOAL_RATE_OPTIONS, GUIDANCE_EFFECT_OPTIONS,
-  RATING3_LABEL, RATING3_LIST, REABLEMENT_OPTIONS, carryOver, cb04BlankFields, cb04QualityWarnings, cb04Sections, composeGoal, needsInterval, normalizeCb04, normalizeTime, rocDate,
-  type Cb04, type Cb04Goal, type GoalParts, type GoalTerm, type Rating3,
+  RATING3_LABEL, RATING3_LIST, REABLEMENT_OPTIONS, REFERRAL_MAX_WORKDAYS, carryOver, referralOverdue, cb04BlankFields, composeContent, composeGuidance, workdaysBetween, cb04QualityWarnings, cb04Sections, composeGoal, needsInterval, normalizeCb04, normalizeTime, rocDate,
+  type Cb04, type Cb04Goal, type Cb04Vitals, type ContentParts, type GoalParts, type GuidanceParts, type GoalTerm, type Rating3,
 } from '../shared/cb04';
 import { LTC_CODES, LTC_CODE_LIST, SUBMISSION_STATUS, canCorrect, canTransition, daysBetween, deadlines, blockedIds, type PrecheckIssue, CHECK_NAMES } from '../shared/ltc';
 import type { Encounter, Goal, Location, LtcRecord, Patient, Phrase } from '../shared/schema';
@@ -128,6 +128,38 @@ function toggleChip(label: string, on: boolean, onChange: (v: boolean) => void):
   return b;
 }
 
+/** 通用撰寫小幫手:幾個小欄位組成一段文字,「帶入」時接在目標欄後面 */
+function writeHelper<K extends string>(title: string, note: string, inputs: readonly { key: K; label: string; placeholder: string }[], compose: (p: Record<K, string>) => string, apply: (text: string) => void): HTMLElement {
+  const parts = Object.fromEntries(inputs.map((x) => [x.key, ''])) as Record<K, string>;
+  const preview = h('div', { className: 'ref' }, '');
+  const useBtn = h('button', { type: 'button', disabled: true }, '帶入');
+  const refresh = (): void => {
+    const t = compose(parts);
+    preview.textContent = t || '填寫後會在這裡組成句子';
+    useBtn.disabled = !t;
+  };
+  const fields = inputs.map((x) => {
+    const i = h('input', { type: 'text', placeholder: x.placeholder, lang: 'zh-TW', autocomplete: 'off' });
+    i.addEventListener('input', () => { parts[x.key] = i.value; refresh(); });
+    return field(x.label, i);
+  });
+  useBtn.addEventListener('click', () => { const t = compose(parts); if (t) apply(t); });
+  refresh();
+  return h('details', { className: 'painmap goalhelper' }, h('summary', null, title), h('p', { className: 'muted' }, note), ...fields, preview, useBtn);
+}
+
+const appendText = (ta: HTMLTextAreaElement, t: string): void => {
+  ta.value = ta.value.trim() ? `${ta.value.trimEnd()}\n${t}` : t;
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+/** 數字欄位(空白 = null) */
+function numInput(value: number | null, placeholder: string, onChange: (v: number | null) => void): HTMLInputElement {
+  const i = h('input', { type: 'text', inputMode: 'decimal', value: value === null ? '' : String(value), placeholder, autocomplete: 'off' });
+  i.addEventListener('input', () => { const t = i.value.trim(); const n = Number(t); onChange(t === '' || !Number.isFinite(n) ? null : n); });
+  return i;
+}
+
 /** 照顧目標撰寫小幫手:SMART × GAS × 台灣五要素,組成一句自然語句帶入目標欄 */
 function goalHelper(term: GoalTerm, apply: (text: string) => void): HTMLElement {
   const parts: GoalParts = { who: 'patient', activity: '', method: '', assist: '', measure: '' };
@@ -216,8 +248,31 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   const otherNote = h('input', { type: 'text', value: gt.other_note, placeholder: '其他對象', lang: 'zh-TW' });
   otherNote.addEventListener('input', () => { gt.other_note = otherNote.value; });
 
+  // 照會時效:第一次訪視才填照會日期
+  const referralBox = h('div');
+  if (!prevDate || c.referral_date) {
+    const refDate = h('input', { type: 'date', value: c.referral_date });
+    const delay = textArea(c.delay_note, '例:個案住院中,出院後才能訪視', (v) => { c.delay_note = v; });
+    delay.rows = 2;
+    const delayBox = field('照會逾時說明 *', delay);
+    const info = h('div', { className: 'ref' });
+    const paintRef = (): void => {
+      const n = c.referral_date ? workdaysBetween(c.referral_date, e.service_date) : 0;
+      const over = n > REFERRAL_MAX_WORKDAYS;
+      delayBox.hidden = !over;
+      info.className = over ? 'precautions' : 'ref';
+      info.textContent = c.referral_date
+        ? `照會後第 ${n} 個工作天訪視${over ? `,超過 ${REFERRAL_MAX_WORKDAYS} 個工作天,請寫逾時說明` : ''}(只扣週末,國定假日請自行判斷)`
+        : '第一次訪視:填照會日期,超過 7 個工作天會提醒你寫逾時說明';
+    };
+    refDate.addEventListener('input', () => { c.referral_date = refDate.value; paintRef(); });
+    paintRef();
+    referralBox.append(field('照會日期', refDate), info, delayBox);
+  }
+
   const secVisit = section('訪視詳情',
     intervalLine,
+    referralBox,
     h('div', { className: 'grid2' },
       field('自付額(元)', copay),
       field('復能目標達成情形', comboSelect(svc, phrases, 'ltc_opt_completion', REABLEMENT_OPTIONS, completion, '選擇達成情形…', (v) => { completion = v; }))),
@@ -271,22 +326,43 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   );
 
   // ── 個案狀態評估 ──
+  const vt = c.vitals;
+  const setV = (k: keyof Cb04Vitals) => (v: number | null): void => { vt[k] = v; };
+  const statusNote = textArea(c.status_note, '例:今天精神較上次好,能自行坐起', (v) => { c.status_note = v; });
+  statusNote.rows = 2;
   const secStatus = section('個案狀態評估',
-    h('div', { className: 'grid2' }, CB04_STATUS_ITEMS.map((x) => field(x.label, rating3(c.status[x.key], (v) => { c.status[x.key] = v; })))));
+    h('div', { className: 'grid2' }, CB04_STATUS_ITEMS.map((x) => field(x.label, rating3(c.status[x.key], (v) => { c.status[x.key] = v; })))),
+    field('補充說明(選填)', statusNote),
+    h('h3', null, '客觀量測(選填)'),
+    h('div', { className: 'grid2' },
+      field('血壓 收縮壓', numInput(vt.bp_sys, '例:120', setV('bp_sys'))),
+      field('血壓 舒張壓', numInput(vt.bp_dia, '例:80', setV('bp_dia'))),
+      field('心跳(次/分)', numInput(vt.hr, '例:72', setV('hr'))),
+      field('血氧(%)', numInput(vt.spo2, '例:98', setV('spo2'))),
+      field('疼痛(0–10)', numInput(vt.pain, '例:3', setV('pain')))));
 
   // ── 本次服務內容 ──
   const content = textArea(rec?.executed_content ?? '', '請填寫詳細服務內容:這次評估發現什麼、做了哪些訓練(項目、次數)、個案當下的反應與表現,讓第三者看得懂', () => undefined);
   content.rows = 6;
   const feedback = textArea(rec?.feedback ?? '', '個案、家屬這次的反應、感受或狀況變化(每次都不同)', () => undefined);
   feedback.rows = 2;
-  const secContent = section('本次服務內容 *', content, phraseBox(svc, phrases, 'ltc_content', content),
+  const contentHelper = writeHelper<keyof ContentParts>('✎ 服務內容撰寫小幫手', '分三段寫,第三者比較看得懂:評估發現 → 做了什麼 → 個案反應。',
+    [
+      { key: 'finding', label: '評估發現', placeholder: '例:右膝伸直角度 -10 度,坐到站需扶扶手' },
+      { key: 'done', label: '執行內容(項目、次數)', placeholder: '例:坐到站訓練 10 下 × 2 組,股四頭肌等長收縮' },
+      { key: 'response', label: '個案反應', placeholder: '例:第二組後段速度變慢,需口頭提醒膝蓋對齊腳尖' },
+    ], composeContent, (t) => appendText(content, t));
+  const secContent = section('本次服務內容 *', content, phraseBox(svc, phrases, 'ltc_content', content), contentHelper,
     field('個案/案家回饋 *(複製時會接在服務內容後面)', feedback));
 
   // ── 照顧者/個案學習成效、前次指導追蹤 ──
   const prevG = textArea(c.prev_guidance, prevCb ? '' : '上次的指導內容(第一次訪視可留白)', (v) => { c.prev_guidance = v; });
   prevG.rows = 3;
+  const learnNote = textArea(c.learning_note, '例:女兒能正確示範扶持轉位', (v) => { c.learning_note = v; });
+  learnNote.rows = 2;
   const secLearn = section('照顧者/個案學習成效',
     h('div', { className: 'grid2' }, CB04_LEARNING_ITEMS.map((x) => field(x.label, rating3(c.learning[x.key], (v) => { c.learning[x.key] = v; })))),
+    field('補充說明(選填)', learnNote),
     field('前次指導追蹤', prevG, prevCb?.guidance ? h('div', { className: 'muted' }, '已帶入上次的「指導建議」') : null),
     field('指導追蹤成效', comboSelect(svc, phrases, 'ltc_opt_effect', GUIDANCE_EFFECT_OPTIONS, c.guidance_effect, '選擇成效…', (v) => { c.guidance_effect = v; })),
   );
@@ -334,7 +410,43 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   // ── 指導紀錄 ──
   const guidance = textArea(c.guidance, '請填寫指導內容與建議', (v) => { c.guidance = v; });
   guidance.rows = 4;
-  const secGuide = section('指導紀錄', field('指導建議 *', guidance, phraseBox(svc, phrases, 'ltc_guidance', guidance)));
+  const guideHelper = writeHelper<keyof GuidanceParts>('✎ 指導建議小幫手', '查核要求指導建議要有細節:做什麼、多久做一次、誰協助、注意事項。',
+    [
+      { key: 'what', label: '做什麼', placeholder: '例:練習坐到站' },
+      { key: 'freq', label: '頻率', placeholder: '例:每天 3 回,每回 10 下' },
+      { key: 'who', label: '誰協助', placeholder: '例:女兒' },
+      { key: 'caution', label: '注意事項', placeholder: '例:起身前先往前移臀部,頭暈就休息' },
+    ], composeGuidance, (t) => appendText(guidance, t));
+  const secGuide = section('指導紀錄', field('指導建議 *', guidance, phraseBox(svc, phrases, 'ltc_guidance', guidance)), guideHelper);
+
+  // ── 我的欄位(自訂) ──
+  // 欄位名稱存在常用句庫(ltc_opt_field),每次紀錄都會出現;值只存在這筆紀錄
+  for (const p of phrases.filter((x) => x.field === 'ltc_opt_field')) if (!c.extra.some((x) => x.name === p.text)) c.extra.push({ name: p.text, value: '' });
+  const extraBox = h('div');
+  const extraRow = (x: { name: string; value: string }): HTMLElement => {
+    const ta = textArea(x.value, `填寫${x.name}`, (v) => { x.value = v; });
+    ta.rows = 1;
+    const hide = h('button', { type: 'button', className: 'chip-x', ariaLabel: `這次不填「${x.name}」` }, '✕');
+    const row = field(x.name, ta, hide);
+    hide.addEventListener('click', () => { c.extra = c.extra.filter((y) => y !== x); row.remove(); });
+    return row;
+  };
+  extraBox.append(...c.extra.map(extraRow));
+  const newField = h('input', { type: 'text', placeholder: '例:步行距離、TUG 秒數、血糖', lang: 'zh-TW', autocomplete: 'off' });
+  const addField = h('button', { type: 'button' }, '＋新增欄位');
+  const doAddField = (): void => {
+    const name = newField.value.trim();
+    if (!name) return;
+    newField.value = '';
+    if (!c.extra.some((x) => x.name === name)) { const x = { name, value: '' }; c.extra.push(x); extraBox.append(extraRow(x)); }
+    void svc.addPhrase('ltc_opt_field', name).then((p) => { if (!phrases.some((y) => y.id === p.id)) phrases.push(p); });
+  };
+  addField.addEventListener('click', doAddField);
+  newField.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); doAddField(); } });
+  const secExtra = section('我的欄位(自訂)',
+    h('p', { className: 'muted' }, '照管系統沒有、但你想記的項目可以自己加。加過的欄位每次紀錄都會出現,按 ✕ 是這次不填;要永久移除請到「常用句與選項」頁。'),
+    extraBox,
+    h('div', { className: 'row' }, h('div', { className: 'grow' }, newField), addField));
 
   // ── 下次訪視、結案 ──
   const nvDate = h('input', { type: 'date', value: c.next_visit.date });
@@ -368,7 +480,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   };
   const secCheck = section('查核提醒', h('p', { className: 'muted' }, '依照管查核常見不符合原因檢查,只提醒、不擋儲存。'), qBox);
 
-  const el = h('div', { className: 'cb04form' }, secStaff, secVisit, secGoals, secStatus, secContent, secLearn, secIv, secGuide, secNext, secCheck);
+  const el = h('div', { className: 'cb04form' }, secStaff, secVisit, secGoals, secStatus, secContent, secLearn, secIv, secGuide, secExtra, secNext, secCheck);
   let qTimer: ReturnType<typeof setTimeout> | undefined;
   const schedule = (): void => { clearTimeout(qTimer); qTimer = setTimeout(paintQuality, 300); };
   el.addEventListener('input', schedule);
@@ -388,6 +500,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     },
     blanks: () => {
       const miss = cb04BlankFields({ executed_content: content.value, feedback: feedback.value, completion }, c);
+      if (referralOverdue(c, e.service_date) && !c.delay_note.trim()) miss.push('照會逾時說明');
       if (!code.value) miss.unshift('服務代碼');
       if (!staffSel.value) miss.unshift('服務人員');
       return miss;

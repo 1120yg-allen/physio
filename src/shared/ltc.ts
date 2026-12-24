@@ -81,7 +81,7 @@ export function ltcMissingFields(e: Encounter, r: LtcRecord | null): string[] {
   }
   if (r.cb04) {
     // CB04 排版:以生活化目標、指導對象、本次服務內容、指導建議取代舊版的「照顧目標/完成度」
-    miss.push(...cb04MissingFields(r, normalizeCb04(r.cb04)));
+    miss.push(...cb04MissingFields(r, normalizeCb04(r.cb04), e.service_date));
   } else {
     if (!r.care_goal_id) miss.push('照顧目標');
     if (!r.executed_content?.trim()) miss.push('本次目標執行內容');
