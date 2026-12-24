@@ -139,8 +139,8 @@ export function goalWithRate(g: Pick<Cb04Goal, 'text' | 'level'>): string {
   return pct ? `${t.replace(/[。.]$/u, '')}(已完成${pct})` : t;
 }
 
-/** 指導追蹤成效選項:暫用照管系統「達成率」的同一組選項(待確認照管系統原文) */
-export const GUIDANCE_EFFECT_OPTIONS: readonly string[] = GOAL_RATE_OPTIONS;
+/** 指導追蹤成效(照管系統下拉選項原文;第 4 項和目標達成率不同,只有「達成100%」) */
+export const GUIDANCE_EFFECT_OPTIONS: readonly string[] = ['未達30%,尚需加強指導', '未達50%,稍有進步', '達成70%以上,進步多', '達成100%'];
 
 /** 復能目標達成情形(照管系統下拉選項原文) */
 export const REABLEMENT_OPTIONS: readonly string[] = [

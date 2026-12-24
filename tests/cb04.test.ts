@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GOAL_LEVEL_OPTIONS, GOAL_RATE_OPTIONS, REABLEMENT_OPTIONS, carryOver, cb04BlankFields, cb04MissingFields, cb04QualityWarnings, cb04Sections, composeGoal, emptyCb04, goalWithRate, guideTargetText, interventionText, normalizeCb04, normalizeTime, ratePercent, composeContent, composeGuidance, referralOverdue, vitalsText, vitalsWarnings, workdaysBetween, rocDate, textSimilarity, type Cb04,
+  GOAL_LEVEL_OPTIONS, GOAL_RATE_OPTIONS, GUIDANCE_EFFECT_OPTIONS, REABLEMENT_OPTIONS, carryOver, cb04BlankFields, cb04MissingFields, cb04QualityWarnings, cb04Sections, composeGoal, emptyCb04, goalWithRate, guideTargetText, interventionText, normalizeCb04, normalizeTime, ratePercent, composeContent, composeGuidance, referralOverdue, vitalsText, vitalsWarnings, workdaysBetween, rocDate, textSimilarity, type Cb04,
 } from '../src/shared/cb04';
 import { ltcMissingFields, precheck, type LtcContext, type LtcItem } from '../src/shared/ltc';
 import { migrate, SqliteRepo } from '../src/server/db';
@@ -71,6 +71,7 @@ describe('CB04 資料結構', () => {
   it('照管系統下拉選項;完成程度 8 級,目標後面加「(已完成__%)」', () => {
     expect(GOAL_RATE_OPTIONS).toEqual(['未達30%,尚需加強指導', '未達50%,稍有進步', '達成70%以上,進步多', '達成100%,已達成目標']);
     expect(REABLEMENT_OPTIONS).toHaveLength(5);
+    expect(GUIDANCE_EFFECT_OPTIONS).toEqual(['未達30%,尚需加強指導', '未達50%,稍有進步', '達成70%以上,進步多', '達成100%']);
     expect(GOAL_LEVEL_OPTIONS).toHaveLength(8);
     expect(GOAL_LEVEL_OPTIONS[0]).toBe('完全依賴(0%)');
     expect(GOAL_LEVEL_OPTIONS[7]).toBe('獨立完成(100%)');
