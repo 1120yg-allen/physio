@@ -246,3 +246,10 @@ button.mini { min-height: 36px; padding: 2px 12px; font-size: 15px; }
 .goalpicks { display: grid; gap: 6px; }
 .goalpick { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-height: 44px; }
 .goalpick input { width: 20px; height: 20px; flex: none; }
+
+/* 排程:今日路線建議 */
+ol.route { list-style: none; padding: 0; margin: 10px 0; counter-reset: stop; }
+ol.route li { display: flex; align-items: center; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); counter-increment: stop; }
+ol.route li::before { content: counter(stop); flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--line); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+ol.route li .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+ol.route li button, ol.route li .btn { flex: none; min-width: 44px; padding-inline: 10px; }

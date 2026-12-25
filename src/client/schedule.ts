@@ -1,7 +1,8 @@
 // 排程畫面:日/週檢視、新增/編輯行程、從行程一鍵開啟服務紀錄、同日地址排序提示。
 // 畫面含個案姓名與地址(個資),不寫 log。
 import type { Appointment, Encounter, EncounterTrack, Patient } from '../shared/schema';
-import { addDays, addressOrder, appointmentsOn, dateOf, MAX_RECURRING, orderDiffersFromTime, recurringDates, overlappingIds, timeOf, weekDates, weekdayLabel } from '../shared/schedule';
+import { addDays, addressOrder, appointmentsOn, dateOf, MAX_RECURRING, recurringDates, overlappingIds, timeOf, weekDates, weekdayLabel } from '../shared/schedule';
+import { addMinutes, appleLegUrl, minutesBetween, routeLegs, suggestSlots } from '../shared/route';
 import type { DataService } from '../shared/service';
 import { todayTaipei } from '../shared/time';
 import { DomainError } from '../shared/validate';
@@ -45,6 +46,23 @@ async function fetchGcalStatus(): Promise<GcalStatus | null> {
     return res.ok ? ((await res.json()) as GcalStatus) : null;
   } catch {
     return null; // 離線或服務未回應:排程仍可正常使用
+  }
+}
+
+const ORIGIN_KEY = 'physio.route.origin';
+const BACK_KEY = 'physio.route.back';
+function getPref(k: string, d: string): string {
+  try {
+    return localStorage.getItem(k) ?? d;
+  } catch {
+    return d;
+  }
+}
+function setPref(k: string, v: string): void {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* 無法儲存就只在這次有效 */
   }
 }
 
@@ -118,17 +136,64 @@ export function scheduleViews(ctx: ViewCtx): {
     );
   }
 
-  /** 同日地址排序提示:只提示相近地點的先後,不是路線規劃 */
-  function routeHint(day: Appointment[], patients: Map<string, Patient>): HTMLElement | null {
-    const withAddr = day.filter((a) => a.status !== 'cancelled');
-    if (withAddr.length < 2) return null;
-    const ordered = addressOrder(withAddr);
-    const differs = orderDiffersFromTime(withAddr);
-    return h('div', { className: 'card' },
-      h('h2', null, '同日地址排序提示'),
-      h('p', { className: 'muted' }, differs ? '依地址把相近的地點排在一起(縣市 → 區 → 路 → 門牌)。僅供參考,不是路線規劃,請自行考量時間與交通。' : '目前的時間順序與地址分區順序一致。'),
-      h('ol', null, ordered.map((a) => h('li', null, `${timeOf(a.start_at)} ${a.patient_id ? (patients.get(a.patient_id)?.name ?? '') : (a.title ?? '未指定個案')}｜${a.location_text ?? '(無地址)'}`))),
-    );
+  /** 當日路線:出發點自填、順序可調整,一鍵開 Google 地圖看整天路線(只給建議,不改行程時間) */
+  function routeCard(day: Appointment[], patients: Map<string, Patient>): HTMLElement | null {
+    const live = day.filter((a) => a.status !== 'cancelled');
+    if (live.length === 0) return null;
+    const addrOf = (a: Appointment): string => (a.location_text ?? (a.patient_id ? patients.get(a.patient_id)?.address : null) ?? '').trim();
+    const nameOf = (a: Appointment): string => (a.patient_id ? (patients.get(a.patient_id)?.name ?? '') : (a.title ?? '未指定個案'));
+    let order = [...live];
+    const originIn = h('input', { value: getPref(ORIGIN_KEY, ''), placeholder: '例:你家或工作室地址(只存在這台裝置)', lang: 'zh-TW', autocomplete: 'street-address' });
+    const backCb = h('input', { type: 'checkbox', checked: getPref(BACK_KEY, '1') === '1' });
+    const listEl = h('ol', { className: 'route' });
+    const linksEl = h('div', { className: 'row' });
+    const noteEl = h('div');
+
+    const draw = (): void => {
+      const origin = originIn.value.trim();
+      const stops = order.map(addrOf);
+      listEl.replaceChildren(...order.map((a, i) => {
+        const move = (d: -1 | 1): void => {
+          const j = i + d;
+          if (j < 0 || j >= order.length) return;
+          const next = [...order];
+          [next[i], next[j]] = [next[j] as Appointment, next[i] as Appointment];
+          order = next;
+          draw();
+        };
+        const prev = i === 0 ? origin : stops[i - 1] ?? '';
+        const addr = stops[i] ?? '';
+        return h('li', null,
+          h('div', { className: 'grow' },
+            h('strong', null, `${timeOf(a.start_at)} ${nameOf(a)}`),
+            h('div', { className: addr ? 'muted' : 'warn-text' }, addr || '沒有地址,請到行程或個案資料補上')),
+          addr ? h('a', { className: 'btn', href: appleLegUrl(prev, addr), target: '_blank', rel: 'noopener noreferrer', ariaLabel: `Apple 地圖導航到 ${nameOf(a)}` }, '導航') : null,
+          h('button', { type: 'button', disabled: i === 0, ariaLabel: '往前移', onclick: () => move(-1) }, '↑'),
+          h('button', { type: 'button', disabled: i === order.length - 1, ariaLabel: '往後移', onclick: () => move(1) }, '↓'));
+      }));
+      const withAddr = stops.filter(Boolean);
+      const legs = withAddr.length ? routeLegs(origin, withAddr, backCb.checked) : [];
+      linksEl.replaceChildren(...legs.map((u, i) => h('a', { className: 'btn primary', href: u, target: '_blank', rel: 'noopener noreferrer' }, legs.length > 1 ? `Google 地圖路線(第 ${i + 1} 段)` : '在 Google 地圖看整天路線')));
+      const sameAsTime = order.every((a, i) => a.id === live[i]?.id);
+      noteEl.replaceChildren(
+        !origin ? h('p', { className: 'muted' }, '沒填出發地址時,Google 地圖會從你目前的位置出發。') : '',
+        sameAsTime ? '' : h('p', { className: 'muted' }, '目前的順序和行程時間不同。這裡只是試排路線,不會改行程;確定要換再到各行程按「編輯」調整時間。'),
+      );
+    };
+    originIn.addEventListener('change', () => { setPref(ORIGIN_KEY, originIn.value.trim()); draw(); });
+    backCb.addEventListener('change', () => { setPref(BACK_KEY, backCb.checked ? '1' : '0'); draw(); });
+    draw();
+
+    return h('details', { className: 'card', open: true },
+      h('summary', null, `今日路線建議(${live.length} 站)`),
+      h('label', { className: 'f' }, '出發地址'), originIn,
+      h('label', { className: 'muted' }, backCb, ' 最後回到出發地'),
+      listEl,
+      h('div', { className: 'row' },
+        h('button', { type: 'button', onclick: () => { order = [...live]; draw(); } }, '依時間'),
+        live.length > 1 ? h('button', { type: 'button', onclick: () => { order = addressOrder(live); draw(); } }, '依地址相近') : null),
+      linksEl, noteEl,
+      h('p', { className: 'muted' }, '按下地圖按鈕時,出發地與各站地址(不含姓名)才會交給 Google 或 Apple 地圖,由地圖計算車程。實際怎麼排由你決定。'));
   }
 
   /** 呼叫伺服器的 JSON 端點;錯誤時回傳伺服器給的中文說明 */
@@ -239,7 +304,7 @@ export function scheduleViews(ctx: ViewCtx): {
           h('a', { className: 'btn primary', href: `#/schedule/new/${mode === 'day' ? date : todayTaipei()}` }, '＋ 新增行程'))),
       msg,
       ...sections,
-      mode === 'day' ? routeHint(appointmentsOn(all, date), patients) : null,
+      mode === 'day' ? routeCard(appointmentsOn(all, date), patients) : null,
       gcalEl,
     ]);
     await ctx.refreshStatus();
@@ -305,6 +370,21 @@ export function scheduleViews(ctx: ViewCtx): {
       if (p.track !== 'both') trackSel.value = p.track;
     });
 
+    // 建議時間:依當天其他行程,前後各留交通時間,列出可以排的開始時間
+    const slotEl = h('div', { className: 'chips' });
+    const refreshSlots = async (): Promise<void> => {
+      const d = dateIn.value;
+      if (!d) { slotEl.replaceChildren(); return; }
+      const dur = Math.max(minutesBetween(timeValue(startIn), timeValue(endIn)), 30);
+      const others = (await svc.listAppointments(d, d)).filter((a) => a.status !== 'cancelled' && a.id !== cur?.id && dateOf(a.start_at) === d);
+      const slots = suggestSlots(others.map((a) => ({ start: timeOf(a.start_at), end: timeOf(a.end_at) })), dur);
+      slotEl.replaceChildren(...(slots.length
+        ? slots.map((t) => h('button', { type: 'button', className: 'chip', onclick: () => { startIn.value = t; endIn.value = addMinutes(t, dur); } }, `${t}–${addMinutes(t, dur)}`))
+        : [h('span', { className: 'muted' }, '這天 08:00–18:00 已經排滿(含前後 30 分鐘交通時間)。')]));
+    };
+    dateIn.addEventListener('change', () => void refreshSlots());
+    void refreshSlots();
+
     const save = async (): Promise<void> => {
       msg.replaceChildren();
       try {
@@ -335,6 +415,7 @@ export function scheduleViews(ctx: ViewCtx): {
         f('個案', patientSel),
         h('div', { className: 'grid2' }, f('日期', dateIn), f('軌別', trackSel)),
         h('div', { className: 'grid2' }, f('開始', startIn), f('結束', endIn)),
+        f('建議時間(當天空檔,前後留 30 分鐘交通;點一下帶入)', slotEl),
         f('地址', loc), f('備註', note), repeatCard, msg,
         h('div', { className: 'row' }, h('button', { className: 'primary grow', onclick: () => void save() }, '儲存'), h('a', { className: 'btn', href: `#/schedule/day/${cur ? dateOf(cur.start_at) : date}` }, '取消')),
       ),
