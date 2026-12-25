@@ -229,6 +229,12 @@ const MIGRATIONS: readonly Migration[] = [
       db.exec(LTC_LOCK_UPDATE_SQL);
     },
   },
+  {
+    version: 13,
+    name: '個案的 Google Chat 聯絡窗口(patients.chat_contacts)',
+    sql: [],
+    run: (db) => ensureColumns(db),
+  },
 ];
 
 function toSql(c: ColumnDef, v: unknown): SQLInputValue {

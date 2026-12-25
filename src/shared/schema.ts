@@ -49,6 +49,8 @@ export interface Patient {
   precautions: string | null;
   /** 歷史備註:匯入時無法結構化的原文(規格外新增,P5) */
   history_note: string | null;
+  /** Google Chat 聯絡窗口(家屬、個管等);{ list: ChatContact[] }。舊資料沒有此欄 */
+  chat_contacts?: { list: { role: string; name: string; url: string | null }[] } | null;
   created_at: string;
   updated_at: string;
   archived_at: string | null;
@@ -470,6 +472,7 @@ export const TABLES: readonly TableDef[] = [
       { name: 'referral_required', type: 'bool', required: true },
       { name: 'precautions', type: 'text' },
       { name: 'history_note', type: 'text' },
+      { name: 'chat_contacts', type: 'json' },
       ...ts,
       { name: 'archived_at', type: 'text' },
     ],

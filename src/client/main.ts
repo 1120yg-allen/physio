@@ -24,6 +24,7 @@ import { wipeIfRequested } from './demo';
 import { viewTrips } from './trips';
 import { viewPhrases } from './phrases';
 import { encounterLineCard, patientLineCard, viewLibrary } from './linecard';
+import { encounterChatCard, patientChatCard } from './gchat';
 import { httpTransport, runSync, type SyncOutcome } from './sync';
 import { viewConflicts, viewToday } from './today';
 import { intakeCard, viewIntakeForm } from './intake';
@@ -467,6 +468,7 @@ async function viewPatient(id: string): Promise<void> {
     ),
     p.track === 'self_pay' ? null : h('div', { className: 'card' }, h('h2', null, '長照'), h('p', { className: 'muted' }, '照顧計畫、分配額度、暫停區間與中途結案(FA400)在長照設定。'), h('a', { className: 'btn', href: `#/ltc/settings/${p.id}` }, '長照設定')),
     await patientLineCard(viewCtx, p),
+    patientChatCard(viewCtx, p),
     p.track === 'ltc' && (await svc.listReceipts(p.id)).length === 0 ? null : await patientReceiptCard(viewCtx, p),
     await consentCard(viewCtx, p),
     h('div', { className: 'card' },
@@ -630,6 +632,7 @@ async function viewEncounter(id: string): Promise<void> {
       metaCard,
       e.track === 'self_pay' ? soapReadonly(await svc.getSoapContent(e.id), tests, exercises) : await ltcLockedCard(viewCtx, p, e, e.id === latest.id),
       await encounterLineCard(viewCtx, p, e),
+      await encounterChatCard(viewCtx, p, e),
       versionCard,
     ];
     layout(`${p.name} ${e.service_date}`, body, `#/patient/${p.id}`);

@@ -80,6 +80,7 @@ export class DataService {
       referral_required: input.referral_required,
       precautions: input.precautions ?? null,
       history_note: input.history_note ?? null,
+      chat_contacts: null,
       created_at: t,
       updated_at: t,
       archived_at: null,
