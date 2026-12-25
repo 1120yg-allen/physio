@@ -389,6 +389,18 @@ export class DataService {
     return out;
   }
 
+  /** 一次建立多個日期的行程(日曆勾選、每週/隔週、每月第幾週都會先算成日期再呼叫) */
+  async createAppointmentsOnDates(input: Omit<Parameters<DataService['createAppointment']>[0], 'date'> & { dates: string[] }): Promise<Appointment[]> {
+    const dates = [...new Set(input.dates)].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    if (dates.length === 0) throw new DomainError('required', '請至少選一個日期');
+    if (dates.length > MAX_RECURRING) throw new DomainError('too_many', `一次最多建立 ${MAX_RECURRING} 筆,目前選了 ${dates.length} 筆;請縮短期間或少選幾天`);
+    if (input.start >= input.end) throw new DomainError('invalid_time', '結束時間需晚於開始時間');
+    const { dates: _d, ...base } = input;
+    const out: Appointment[] = [];
+    for (const date of dates) out.push(await this.createAppointment({ ...base, date }));
+    return out;
+  }
+
   /** 修改行程(改期、改地點、指定個案…)。已連結服務紀錄的行程不可改個案。 */
   async updateAppointment(
     id: string,

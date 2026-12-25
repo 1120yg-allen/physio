@@ -256,3 +256,18 @@ ol.route li button, ol.route li .btn { flex: none; min-width: 44px; padding-inli
 
 .goalpicks.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 6px; }
 .chips.phr { margin-top: 6px; }
+
+/* 排程:多日期月曆 */
+.calnav { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 6px; }
+.calnav button { min-width: 48px; font-size: 20px; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.calhead { text-align: center; font-size: 13px; color: var(--muted, #5b6770); padding: 2px 0; }
+.calday { min-height: 48px; padding: 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 16px; line-height: 1.1; }
+.calday small { font-size: 10px; color: var(--muted, #5b6770); white-space: nowrap; }
+.calday.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.calday.on small { color: #e6f2f5; }
+.calday.today { outline: 2px solid var(--brand); outline-offset: -2px; }
+.calday:disabled { opacity: .35; }
+.untilrow { flex-wrap: nowrap; align-items: center; }
+.untilrow span { white-space: nowrap; }
+.untilrow input { flex: 1; min-width: 0; width: auto; }
