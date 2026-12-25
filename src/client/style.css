@@ -232,3 +232,12 @@ input.weeks { width: 5em; }
 .chip.add { color: var(--sub); border-style: dashed; background: transparent; }
 .chip-x { min-height: 28px; min-width: 28px; padding: 0; border: none; background: transparent; color: var(--sub); }
 button.mini { min-height: 36px; padding: 2px 12px; font-size: 15px; }
+
+/* 動作庫:運動資源網站清單 */
+.reslist { list-style: none; margin: 8px 0; padding: 0; }
+.reslist li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.reslist .resname { flex: 1; min-width: 0; }
+.reslist a { font-weight: 600; font-size: 17px; }
+.reslist .resurl { font-size: 13px; overflow-wrap: anywhere; }
+.reslist button { flex: none; }
+.resadd { display: grid; gap: 8px; margin-top: 12px; }
