@@ -56,6 +56,10 @@ export function ltcViews(ctx: ViewCtx): {
 
     // 該申報年月待上傳
     const monthPending = pending.filter((i) => i.record?.quota_month === month);
+    // 其他申報年月也有已簽章、待申報的紀錄時提示(例:這個月簽的紀錄要到下個月才申報)
+    const otherCounts = new Map<string, number>();
+    for (const i of pending) { const m = i.record?.quota_month; if (m && m !== month) otherCounts.set(m, (otherCounts.get(m) ?? 0) + 1); }
+    const otherMonthLinks = [...otherCounts.entries()].sort().map(([m, n]) => h('p', null, h('a', { href: `#/ltc/${m}` }, `申報年月 ${m} 有 ${n} 筆已簽章、待申報 →`)));
     const checks = new Map<string, HTMLInputElement>();
     const pendingRows = monthPending.map((it) => {
       const e = it.encounter;
@@ -88,7 +92,7 @@ export function ltcViews(ctx: ViewCtx): {
 
     const pendingCard = h('div', { className: 'card' },
       h('h2', null, `申報年月 ${month}:待上傳(${monthPending.length})`),
-      monthPending.length === 0 ? h('p', { className: 'muted' }, '沒有待上傳的紀錄。') : h('table', { className: 'tbl' },
+      monthPending.length === 0 ? h('div', null, h('p', { className: 'muted' }, '沒有待上傳的紀錄。'), ...otherMonthLinks) : h('table', { className: 'tbl' },
         h('thead', null, h('tr', null, h('th'), h('th', null, '服務日'), h('th', null, '個案'), h('th', null, '代碼'), h('th', null, '預檢'), h('th', null, '死線'))),
         h('tbody', null, ...pendingRows)),
       monthIssues.length ? h('details', { open: monthIssues.some((i) => i.severity === 'error') }, h('summary', null, `預檢明細(${monthIssues.length})`), issueList(monthIssues)) : '',

@@ -15,8 +15,25 @@ export interface LtcCodeInfo {
 
 export const LTC_CODES: Record<string, LtcCodeInfo> = {
   CA07: { name: 'IADLs/ADLs 復能照護', unit_amount: 1500, min_level: 1 },
+  // 依操作指引附錄一:CA08 4 次 6,000 元、CB04 6 次 9,000 元 → 每次 1,500(請對照特約規定)
+  CA08: { name: '個別化服務計畫(ISP)擬定與執行', unit_amount: 1500, min_level: 1 },
+  CB04: { name: '臥床或長期活動受限照護', unit_amount: 1500, min_level: 1 },
   CC01: { name: '居家環境安全或無障礙空間規劃', unit_amount: 2000, min_level: 1 },
 };
+
+/** 服務指導對象(附錄一 服務紀錄表) */
+export const GUIDE_TARGETS: Record<string, string> = { patient: '個案', caregiver: '照顧者', aide: '居服員', other: '其他' };
+/** 協助程度(操作指引:專業服務訓練目標五要素之一) */
+export const ASSIST_LEVELS: Record<string, string> = { independent: '獨立自主(他人監督)', partial: '部份協助', full: '完全協助' };
+/** 目標期程 */
+export const GOAL_TERMS: Record<string, string> = { short: '短期', mid: '中期', long: '長期' };
+
+/** 服務指導對象的中文(含照顧者姓名、其他說明) */
+export function guideTargetText(r: Pick<LtcRecord, 'guide_targets' | 'caregiver_name' | 'guide_other'> | null | undefined): string {
+  if (!r?.guide_targets) return '';
+  return r.guide_targets.split(',').filter((k) => GUIDE_TARGETS[k]).map((k) =>
+    k === 'caregiver' && r.caregiver_name ? `照顧者(${r.caregiver_name})` : k === 'other' && r.guide_other ? `其他(${r.guide_other})` : (GUIDE_TARGETS[k] as string)).join('、');
+}
 
 export const LTC_CODE_LIST = Object.keys(LTC_CODES);
 
@@ -68,6 +85,17 @@ export function canTransition(from: number, to: number): boolean {
   return to === 1 && from >= 2 && from <= 5;
 }
 
+/**
+ * 本次是同一服務代碼的第幾次服務(附錄一服務紀錄表「第[ ]次」)。
+ * 只算有效版本(被新版本取代的不算)、未爽約的長照紀錄;有計畫起始日時從起始日算起。
+ */
+export function visitNumber(all: readonly Encounter[], e: Encounter, sinceDate: string | null = null): number {
+  const superseded = new Set(all.map((x) => x.supersedes_id).filter((x): x is string => x !== null));
+  const key = (x: Encounter): string => `${x.service_date} ${x.start_time} ${x.created_at}`;
+  return all.filter((x) => x.track === 'ltc' && !x.no_show && x.service_code === e.service_code && x.id !== e.id && !superseded.has(x.id)
+    && (sinceDate === null || x.service_date >= sinceDate) && key(x) < key(e)).length + 1;
+}
+
 /** 長照紀錄對應的所有照顧目標(相容只有單一目標的舊資料) */
 export function goalIdsOf(r: Pick<LtcRecord, 'care_goal_id' | 'care_goal_ids'> | null | undefined): string[] {
   if (!r) return [];
@@ -86,6 +114,7 @@ export function ltcMissingFields(e: Encounter, r: LtcRecord | null): string[] {
   }
   if (goalIdsOf(r).length === 0) miss.push('照顧目標');
   if (!r.executed_content?.trim()) miss.push('本次目標執行內容');
+  if (!r.guidance_summary?.trim()) miss.push('指導建議摘要');
   if (!r.completion?.trim()) miss.push('完成度');
   if (!r.quota_month) miss.push('申報年月');
   if (!r.staff_id) miss.push('服務人員');

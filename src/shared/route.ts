@@ -73,5 +73,6 @@ export function suggestSlots(busy: { start: string; end: string }[], durationMin
   return out;
 }
 
-export const addMinutes = (t: string, m: number): string => toTime(toMin(t) + m);
+/** 加分鐘;不跨日(最晚 23:59) */
+export const addMinutes = (t: string, m: number): string => toTime(Math.min(toMin(t) + m, 23 * 60 + 59));
 export const minutesBetween = (a: string, b: string): number => toMin(b) - toMin(a);

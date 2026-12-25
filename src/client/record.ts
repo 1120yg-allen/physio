@@ -1,7 +1,7 @@
 // 個案服務歷程總覽(6.1)與完整病歷列印/PDF(6.2)。
 // 內容為個案全部病歷(特種個資):只在畫面顯示或由使用者自行列印,不寫 log、不上傳。
 import type { CutoffData } from '../shared/norms';
-import { LTC_CODES, SUBMISSION_STATUS, goalIdsOf } from '../shared/ltc';
+import { ASSIST_LEVELS, LTC_CODES, SUBMISSION_STATUS, goalIdsOf, guideTargetText } from '../shared/ltc';
 import type { Encounter, Exercise, LtcRecord, Patient, TestDef } from '../shared/schema';
 import { goalProgressFor, testsUsedBy, trendFor } from '../shared/trend';
 import { DomainError } from '../shared/validate';
@@ -41,7 +41,9 @@ function ltcSummary(e: Encounter, r: LtcRecord | null, goalText: (ids: string[])
   return h('div', { className: 'card ro' },
     kv('服務代碼', e.service_code ? `${e.service_code} ${LTC_CODES[e.service_code]?.name ?? ''}` : null),
     kv('地點', e.location ? LOC[e.location] : null),
-    kv('照顧目標', goalText(goalIdsOf(r))), kv('執行內容', r.executed_content), kv('完成度', r.completion), kv('回饋', r.feedback),
+    kv('照顧目標', goalText(goalIdsOf(r))), kv('服務指導對象', guideTargetText(r)), kv('回顧上次介入成效', r.review_last), kv('服務內容', r.executed_content),
+    kv('協助程度', r.assist_level ? ASSIST_LEVELS[r.assist_level] : null), kv('指導建議摘要', r.guidance_summary), kv('注意事項', r.caution),
+    kv('完成度', r.completion), kv('回饋', r.feedback), kv('案家確認人', r.family_ack),
     kv('申報年月', r.quota_month), e.status === 'submitted' ? kv('申報狀態', `${r.submission_status}・${SUBMISSION_STATUS[r.submission_status]}`) : '');
 }
 

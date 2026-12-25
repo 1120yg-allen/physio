@@ -17,7 +17,7 @@ const GENESIS = '0'.repeat(64);
 // 簽章後仍會合法變動的欄位,不納入內容雜湊
 const VOLATILE = new Set(['status', 'updated_at', 'server_seq', 'submission_status']);
 /** 見證鏈上線後才新增的欄位 */
-const ADDED_LATER = new Set(['care_goal_ids']);
+const ADDED_LATER = new Set(['care_goal_ids', 'guide_targets', 'caregiver_name', 'guide_other', 'guidance_summary', 'assist_level', 'review_last', 'caution', 'family_ack']);
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 

@@ -253,3 +253,6 @@ ol.route li { display: flex; align-items: center; gap: 6px; padding: 10px 0; bor
 ol.route li::before { content: counter(stop); flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--line); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
 ol.route li .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 ol.route li button, ol.route li .btn { flex: none; min-width: 44px; padding-inline: 10px; }
+
+.goalpicks.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 6px; }
+.chips.phr { margin-top: 6px; }

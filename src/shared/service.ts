@@ -186,7 +186,8 @@ export class DataService {
   /** 儲存長照申報紀錄(1:1,有則更新)。已簽章拒絕。 */
   async saveLtcRecord(
     encounterId: string,
-    content: Pick<LtcRecord, 'care_goal_id' | 'staff_id' | 'executed_content' | 'completion' | 'feedback' | 'quota_month'> & { goal_ids?: string[] },
+    content: Pick<LtcRecord, 'care_goal_id' | 'staff_id' | 'executed_content' | 'completion' | 'feedback' | 'quota_month'> &
+      Partial<Pick<LtcRecord, 'guide_targets' | 'caregiver_name' | 'guide_other' | 'guidance_summary' | 'assist_level' | 'review_last' | 'caution' | 'family_ack'>> & { goal_ids?: string[] },
   ): Promise<LtcRecord> {
     const enc = await this.mustGetEncounter(encounterId);
     this.assertEditable(enc);
@@ -943,7 +944,7 @@ export class DataService {
     return this.repo.list('exercises').then((r) => r.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')));
   }
 
-  async createGoal(input: Pick<Goal, 'patient_id' | 'description'> & Partial<Pick<Goal, 'baseline_value' | 'target_value' | 'deadline' | 'test_id'>>): Promise<Goal> {
+  async createGoal(input: Pick<Goal, 'patient_id' | 'description'> & Partial<Pick<Goal, 'baseline_value' | 'target_value' | 'deadline' | 'test_id' | 'term'>>): Promise<Goal> {
     const t = this.now();
     const row: Goal = {
       id: this.newId(),
@@ -953,6 +954,7 @@ export class DataService {
       target_value: input.target_value ?? null,
       deadline: input.deadline ?? null,
       test_id: input.test_id ?? null,
+      ...(input.term ? { term: input.term } : {}),
       created_at: t,
       updated_at: t,
     };
@@ -961,7 +963,9 @@ export class DataService {
   }
 
   listGoals(patientId: string): Promise<Goal[]> {
-    return this.repo.list('goals').then((r) => r.filter((g) => g.patient_id === patientId).sort((a, b) => a.created_at.localeCompare(b.created_at)));
+    // 依期程(短 → 中 → 長 → 未設定)再依建立時間排序
+    const rank = (t: string | null | undefined): number => ({ short: 0, mid: 1, long: 2 })[t ?? ''] ?? 3;
+    return this.repo.list('goals').then((r) => r.filter((g) => g.patient_id === patientId).sort((a, b) => rank(a.term) - rank(b.term) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)));
   }
 
   /**

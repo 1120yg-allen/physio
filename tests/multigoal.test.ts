@@ -22,7 +22,7 @@ describe.each(factories)('長照紀錄多個照顧目標 — %s', (_n, make) => 
   it('可選多個目標;第一個同時寫入 care_goal_id;重複的只留一個', async () => {
     const h = await make();
     const s = await setupWith(h.repo);
-    const r = await s.svc.saveLtcRecord(s.e.id, { care_goal_id: null, goal_ids: [s.g2.id, s.g1.id, s.g2.id], staff_id: s.staff.id, executed_content: '移位與行走訓練', completion: '80%', feedback: null, quota_month: '2026-11' });
+    const r = await s.svc.saveLtcRecord(s.e.id, { care_goal_id: null, goal_ids: [s.g2.id, s.g1.id, s.g2.id], staff_id: s.staff.id, executed_content: '移位與行走訓練', guidance_summary: '指導照顧者', completion: '80%', feedback: null, quota_month: '2026-11' });
     expect(r.care_goal_id).toBe(s.g2.id);
     expect(goalIdsOf(r)).toEqual([s.g2.id, s.g1.id]);
     expect(goalIdsOf(await s.svc.getLtcRecord(s.e.id))).toEqual([s.g2.id, s.g1.id]);
@@ -33,8 +33,8 @@ describe.each(factories)('長照紀錄多個照顧目標 — %s', (_n, make) => 
   it('全部取消勾選 = 沒有目標,簽章會被擋', async () => {
     const h = await make();
     const s = await setupWith(h.repo);
-    await s.svc.saveLtcRecord(s.e.id, { care_goal_id: null, goal_ids: [s.g1.id], staff_id: s.staff.id, executed_content: 'x', completion: '80%', feedback: null, quota_month: '2026-11' });
-    const r = await s.svc.saveLtcRecord(s.e.id, { care_goal_id: null, goal_ids: [], staff_id: s.staff.id, executed_content: 'x', completion: '80%', feedback: null, quota_month: '2026-11' });
+    await s.svc.saveLtcRecord(s.e.id, { care_goal_id: null, goal_ids: [s.g1.id], staff_id: s.staff.id, executed_content: 'x', guidance_summary: '指導照顧者', completion: '80%', feedback: null, quota_month: '2026-11' });
+    const r = await s.svc.saveLtcRecord(s.e.id, { care_goal_id: null, goal_ids: [], staff_id: s.staff.id, executed_content: 'x', guidance_summary: '指導照顧者', completion: '80%', feedback: null, quota_month: '2026-11' });
     expect(goalIdsOf(r)).toEqual([]);
     await expect(s.svc.signEncounter(s.e.id)).rejects.toThrow('照顧目標');
   });
@@ -42,7 +42,7 @@ describe.each(factories)('長照紀錄多個照顧目標 — %s', (_n, make) => 
   it('舊資料(只有單一 care_goal_id)照樣讀得到', async () => {
     const h = await make();
     const s = await setupWith(h.repo);
-    const r = await s.svc.saveLtcRecord(s.e.id, { care_goal_id: s.g3.id, staff_id: s.staff.id, executed_content: 'x', completion: '80%', feedback: null, quota_month: '2026-11' });
+    const r = await s.svc.saveLtcRecord(s.e.id, { care_goal_id: s.g3.id, staff_id: s.staff.id, executed_content: 'x', guidance_summary: '指導照顧者', completion: '80%', feedback: null, quota_month: '2026-11' });
     expect(goalIdsOf(r)).toEqual([s.g3.id]);
   });
 });
@@ -69,5 +69,47 @@ describe('舊資料庫升級(遷移 11)', () => {
     expect(cols).toContain('care_goal_ids');
     expect(verifyWitness(repo).problems).toEqual([]);
     expect(() => repo.db.prepare("UPDATE ltc_records SET care_goal_ids = 'g1,g2', updated_at = '2026-10-06T00:00:00Z' WHERE id = ?").run(id)).toThrow('已簽章紀錄不可修改');
+  });
+});
+
+describe('服務紀錄表欄位(附錄一)', () => {
+  const enc = (id: string, date: string, over: Record<string, unknown> = {}) => ({
+    id, patient_id: 'p', track: 'ltc', service_date: date, start_time: '09:00', end_time: '10:00', service_code: 'CA07', location: 'home',
+    status: 'signed', signed_at: `${date}T03:00:00Z`, version: 1, supersedes_id: null, no_show: false, no_show_photo: null, gps: null,
+    created_at: `${date}T01:00:00Z`, updated_at: `${date}T01:00:00Z`, ...over,
+  }) as unknown as import('../src/shared/schema').Encounter;
+
+  it('第幾次服務:只算同代碼、有效版本、未爽約;可從計畫起始日算', async () => {
+    const { visitNumber } = await import('../src/shared/ltc');
+    const all = [
+      enc('a', '2026-10-01'), enc('b', '2026-10-08'), enc('b2', '2026-10-08', { version: 2, supersedes_id: 'b', created_at: '2026-10-09T00:00:00Z' }),
+      enc('c', '2026-10-15', { no_show: true }), enc('d', '2026-10-15', { service_code: 'CC01' }), enc('e', '2026-10-22'),
+    ];
+    const e = all[5]!;
+    expect(visitNumber(all, e)).toBe(3); // a、b2(b 被取代、c 爽約、d 不同代碼不算)
+    expect(visitNumber(all, e, '2026-10-05')).toBe(2);
+    expect(visitNumber(all, all[0]!)).toBe(1);
+  });
+
+  it('指導對象文字含照顧者姓名與其他說明', async () => {
+    const { guideTargetText } = await import('../src/shared/ltc');
+    expect(guideTargetText({ guide_targets: 'patient,caregiver,other', caregiver_name: '女兒 王小美', guide_other: '外籍看護' })).toBe('個案、照顧者(女兒 王小美)、其他(外籍看護)');
+    expect(guideTargetText(null)).toBe('');
+  });
+
+  it('新欄位可儲存;新版本會帶入;簽章後鎖定', async () => {
+    const repo = new SqliteRepo(':memory:');
+    const s = await setupWith(repo);
+    await s.svc.saveLtcRecord(s.e.id, {
+      care_goal_id: null, goal_ids: [s.g1.id], staff_id: s.staff.id, executed_content: '移位訓練', completion: '80%', feedback: null, quota_month: '2026-11',
+      guide_targets: 'patient,caregiver', caregiver_name: '女兒', guidance_summary: '指導轉位扶持位置', assist_level: 'partial', review_last: '上週每天練 2 次', caution: '注意血壓', family_ack: '女兒 王小美',
+    });
+    await s.svc.signEncounter(s.e.id);
+    const r = await s.svc.getLtcRecord(s.e.id);
+    expect(r).toMatchObject({ assist_level: 'partial', guidance_summary: '指導轉位扶持位置', family_ack: '女兒 王小美' });
+    expect(() => repo.db.prepare("UPDATE ltc_records SET guidance_summary = 'x', updated_at = '2027-01-01T00:00:00Z' WHERE encounter_id = ?").run(s.e.id)).toThrow('已簽章紀錄不可修改');
+    const v2 = await s.svc.reviseEncounter(s.e.id);
+    expect(await s.svc.getLtcRecord(v2.id)).toMatchObject({ guidance_summary: '指導轉位扶持位置', caregiver_name: '女兒' });
+    await expect(s.svc.saveLtcRecord(v2.id, { care_goal_id: null, staff_id: null, executed_content: null, completion: null, feedback: null, quota_month: null, assist_level: 'bad' })).rejects.toThrow();
   });
 });

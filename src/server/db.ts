@@ -219,6 +219,16 @@ const MIGRATIONS: readonly Migration[] = [
       db.exec(LTC_LOCK_UPDATE_SQL);
     },
   },
+  {
+    version: 12,
+    name: '長照紀錄依衛福部服務紀錄表補齊欄位(指導對象、指導建議摘要、協助程度等)、目標期程,並重建簽章鎖定觸發器',
+    sql: [],
+    run: (db) => {
+      ensureColumns(db);
+      db.exec('DROP TRIGGER IF EXISTS trg_ltc_records_locked_update');
+      db.exec(LTC_LOCK_UPDATE_SQL);
+    },
+  },
 ];
 
 function toSql(c: ColumnDef, v: unknown): SQLInputValue {

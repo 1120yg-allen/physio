@@ -21,7 +21,7 @@ describe.each(factories)('P3 長照核銷服務層 — %s', (_n, make) => {
 
   async function visit(s: Awaited<ReturnType<typeof setup>>, date: string, over: { code?: string; quota_month?: string } = {}) {
     const e = await s.svc.createEncounter({ patient_id: s.p.id, track: 'ltc', service_date: date, start_time: '09:00', end_time: '10:00', service_code: over.code ?? 'CA07', location: 'home' });
-    await s.svc.saveLtcRecord(e.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: '步行訓練', completion: '完成 80%', feedback: null, quota_month: over.quota_month ?? s.svc.defaultQuotaMonth(date) });
+    await s.svc.saveLtcRecord(e.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: '步行訓練', guidance_summary: '指導照顧者', completion: '完成 80%', feedback: null, quota_month: over.quota_month ?? s.svc.defaultQuotaMonth(date) });
     return s.svc.signEncounter(e.id);
   }
 
@@ -31,8 +31,8 @@ describe.each(factories)('P3 長照核銷服務層 — %s', (_n, make) => {
     await expect(s.svc.signEncounter(e.id)).rejects.toThrow('簽章前請先填寫:服務代碼、長照申報紀錄');
     await s.svc.updateEncounter(e.id, { service_code: 'CA07' });
     await s.svc.saveLtcRecord(e.id, { care_goal_id: null, staff_id: null, executed_content: '', completion: null, feedback: null, quota_month: null });
-    await expect(s.svc.signEncounter(e.id)).rejects.toThrow('照顧目標、本次目標執行內容、完成度、申報年月、服務人員');
-    await s.svc.saveLtcRecord(e.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: 'x', completion: '80%', feedback: null, quota_month: s.svc.defaultQuotaMonth('2026-10-05') });
+    await expect(s.svc.signEncounter(e.id)).rejects.toThrow('照顧目標、本次目標執行內容、指導建議摘要、完成度、申報年月、服務人員');
+    await s.svc.saveLtcRecord(e.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: 'x', guidance_summary: '指導照顧者', completion: '80%', feedback: null, quota_month: s.svc.defaultQuotaMonth('2026-10-05') });
     await expect(s.svc.signEncounter(e.id)).resolves.toMatchObject({ status: 'signed' });
   });
 
@@ -82,11 +82,11 @@ describe.each(factories)('P3 長照核銷服務層 — %s', (_n, make) => {
   it('簽章後長照內容仍鎖定,但可更新申報狀態;不能直接寫入非法狀態', async () => {
     const s = await setup();
     const a = await visit(s, '2026-10-05');
-    await expect(s.svc.saveLtcRecord(a.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: '改', completion: 'x', feedback: null, quota_month: '2026-11' })).rejects.toThrow('簽章鎖定');
+    await expect(s.svc.saveLtcRecord(a.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: '改', guidance_summary: '指導照顧者', completion: 'x', feedback: null, quota_month: '2026-11' })).rejects.toThrow('簽章鎖定');
     await s.svc.markSubmitted([a.id], '2026-11-01');
     const rec = (await s.svc.getLtcRecord(a.id))!;
     // 狀態與內容一起改 → 內容鎖定
-    expect(await acceptRow(s.h.repo, 'ltc_records', { ...rec, submission_status: 1, executed_content: '竄改', updated_at: '2099-01-01T00:00:00.000+08:00' })).toMatchObject({ applied: false, reject: 'locked' });
+    expect(await acceptRow(s.h.repo, 'ltc_records', { ...rec, submission_status: 1, executed_content: '竄改', guidance_summary: '指導照顧者', updated_at: '2099-01-01T00:00:00.000+08:00' })).toMatchObject({ applied: false, reject: 'locked' });
     // 跳級 → 拒絕
     expect(await acceptRow(s.h.repo, 'ltc_records', { ...rec, submission_status: 3, updated_at: '2099-01-01T00:00:00.000+08:00' })).toMatchObject({ applied: false, reject: 'invalid' });
     // 未送出的服務不可有非 0 狀態
@@ -105,8 +105,8 @@ describe.each(factories)('P3 長照核銷服務層 — %s', (_n, make) => {
     await s.svc.advanceSubmission(a.id, 1);
     const v2 = await s.svc.reviseEncounter(a.id);
     expect(v2).toMatchObject({ version: 2, status: 'draft', supersedes_id: a.id });
-    expect((await s.svc.getLtcRecord(v2.id))).toMatchObject({ submission_status: 0, executed_content: '步行訓練' });
-    await s.svc.saveLtcRecord(v2.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: '更正後的內容', completion: '完成 90%', feedback: null, quota_month: '2026-11' });
+    expect((await s.svc.getLtcRecord(v2.id))).toMatchObject({ submission_status: 0, executed_content: '步行訓練', guidance_summary: '指導照顧者' });
+    await s.svc.saveLtcRecord(v2.id, { care_goal_id: s.goal.id, staff_id: s.staff.id, executed_content: '更正後的內容', guidance_summary: '指導照顧者', completion: '完成 90%', feedback: null, quota_month: '2026-11' });
     await s.svc.signEncounter(v2.id);
     // 預檢只看最新版:額度 2 次 = 舊 b(已送出)+ 新 v2,沒有把被取代的舊版 a 再算一次
     const pre = await s.svc.runPrecheck({ today: '2026-11-02' });
@@ -157,7 +157,7 @@ describe('P3 資料庫層', () => {
     const goal = await svc.createGoal({ patient_id: p.id, description: 'g' });
     const staff = await svc.createLtc('ltc_staff', { name: 's', profession: 'PT', ltc_level: 1, valid_from: '2025-01-01', valid_to: null });
     const e = await svc.createEncounter({ patient_id: p.id, track: 'ltc', service_date: '2026-10-05', start_time: '09:00', end_time: '10:00', service_code: 'CA07' });
-    await svc.saveLtcRecord(e.id, { care_goal_id: goal.id, staff_id: staff.id, executed_content: '內容', completion: '80%', feedback: null, quota_month: '2026-11' });
+    await svc.saveLtcRecord(e.id, { care_goal_id: goal.id, staff_id: staff.id, executed_content: '內容', guidance_summary: '指導照顧者', completion: '80%', feedback: null, quota_month: '2026-11' });
     await svc.signEncounter(e.id);
     expect(() => repo.db.prepare("UPDATE ltc_records SET executed_content = '竄改', updated_at = '2099-01-01T00:00:00.000+08:00' WHERE encounter_id = ?").run(e.id)).toThrow('已簽章紀錄不可修改');
     expect(() => repo.db.prepare("UPDATE ltc_records SET submission_status = 1, updated_at = '2099-01-01T00:00:00.000+08:00' WHERE encounter_id = ?").run(e.id)).not.toThrow();
