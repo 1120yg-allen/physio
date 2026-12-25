@@ -188,7 +188,8 @@ export class DataService {
   async saveLtcRecord(
     encounterId: string,
     content: Pick<LtcRecord, 'care_goal_id' | 'staff_id' | 'executed_content' | 'completion' | 'feedback' | 'quota_month'> &
-      Partial<Pick<LtcRecord, 'guide_targets' | 'caregiver_name' | 'guide_other' | 'guidance_summary' | 'assist_level' | 'review_last' | 'caution' | 'family_ack'>> & { goal_ids?: string[] },
+      Partial<Pick<LtcRecord, 'guide_targets' | 'caregiver_name' | 'guide_other' | 'guidance_summary' | 'assist_level' | 'review_last' | 'caution' | 'family_ack'>> &
+      { goal_ids?: string[]; cb04?: LtcRecord['cb04'] },
   ): Promise<LtcRecord> {
     const enc = await this.mustGetEncounter(encounterId);
     this.assertEditable(enc);
@@ -203,6 +204,8 @@ export class DataService {
       ...rest,
       ...(ids ? { care_goal_id: ids[0] ?? null, care_goal_ids: ids.length ? ids.join(',') : null } : {}),
       staff_id: content.staff_id,
+      // 未提供 cb04 時保留原值(舊版呼叫端只送舊欄位)
+      cb04: content.cb04 === undefined ? (cur?.cb04 ?? null) : content.cb04,
       submission_status: cur?.submission_status ?? 0,
       created_at: cur?.created_at ?? t,
       updated_at: cur ? this.laterThan(cur.updated_at) : t,
@@ -341,6 +344,20 @@ export class DataService {
     const prev = pickPreviousEncounter(await this.repo.listEncountersByPatient(patientId), excludeEncounterId);
     if (!prev) return null;
     return { encounter: prev, content: await this.getSoapContent(prev.id) };
+  }
+
+  /** 該個案「上一次」長照紀錄(各版本鏈的最新版、服務日期早於或等於本次),供 CB04 帶入目標與前次指導 */
+  async previousLtcRecord(patientId: string, current: Encounter): Promise<{ encounter: Encounter; record: LtcRecord | null } | null> {
+    const all = await this.repo.listEncountersByPatient(patientId);
+    const superseded = new Set(all.map((e) => e.supersedes_id).filter((x): x is string => x !== null));
+    // 同一版本鏈(更正中的新版本)不算「上一次」
+    const chain = new Set((await this.versionChain(current.id)).map((e) => e.id));
+    const prev = all
+      .filter((e) => e.track === 'ltc' && !chain.has(e.id) && !superseded.has(e.id) && !e.no_show && e.service_date <= current.service_date
+        && (e.service_date < current.service_date || e.start_time < current.start_time || (e.start_time === current.start_time && e.created_at < current.created_at)))
+      .sort((a, b) => b.service_date.localeCompare(a.service_date) || b.start_time.localeCompare(a.start_time) || b.created_at.localeCompare(a.created_at))[0];
+    if (!prev) return null;
+    return { encounter: prev, record: await this.repo.getByEncounter('ltc_records', prev.id) };
   }
 
   // ───────────── 排程 ─────────────

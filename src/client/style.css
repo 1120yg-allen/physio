@@ -232,6 +232,25 @@ input.weeks { width: 5em; }
 .chip.add { color: var(--sub); border-style: dashed; background: transparent; }
 .chip-x { min-height: 28px; min-width: 28px; padding: 0; border: none; background: transparent; color: var(--sub); }
 button.mini { min-height: 36px; padding: 2px 12px; font-size: 15px; }
+/* CB04 服務紀錄排版 */
+.cb04 h3 { font-size: 16px; margin: 14px 0 4px; }
+.cb04 .chips input { width: auto; flex: 1 1 8em; min-width: 6em; }
+.cb04ro dt .chip { min-height: 28px; padding: 0 10px; font-size: 13px; margin-left: 6px; }
+details.goalhelper { margin: 6px 0 0; }
+
+/* 儲存前二次確認(沒填的欄位) */
+.blank-confirm { position: fixed; inset: 0; background: rgb(0 0 0 / 45%); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+.blank-confirm .card { width: 100%; max-width: 560px; max-height: 80vh; overflow: auto; margin: 0; }
+.blank-confirm ul { margin: 8px 0 16px; padding-left: 1.2em; columns: 2; column-gap: 16px; }
+.blank-confirm li { break-inside: avoid; }
+.blank-confirm .row button { flex: 1; min-height: 48px; }
+@media (max-width: 420px) { .blank-confirm ul { columns: 1; } }
+
+/* 下拉 + 自己輸入 */
+.combo .combo-custom { margin-top: 6px; align-items: center; gap: 6px; }
+
+/* 新版本提醒 */
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 60; min-height: 48px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-ink); border: 2px solid var(--warn-line); font-size: 16px; }
 
 /* 動作庫:運動資源網站清單 */
 .reslist { list-style: none; margin: 8px 0; padding: 0; }

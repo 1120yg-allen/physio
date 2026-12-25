@@ -12,7 +12,7 @@ import { backupView, lastBackupLabel } from './backup';
 import { IdbRepo, openPhysioDb } from './idb';
 import { soapForm, type FormMode } from './soapform';
 import { soapReadonly } from './soapview';
-import { ltcDraftForm, ltcLockedCard } from './ltcform';
+import { confirmBlanks, ltcDraftForm, ltcLockedCard } from './ltcform';
 import { canCorrect, GOAL_TERMS } from '../shared/ltc';
 import { addMinutes } from '../shared/route';
 import { scheduleViews, type ViewCtx } from './schedule';
@@ -651,8 +651,14 @@ async function viewEncounter(id: string): Promise<void> {
       lform.el,
       await encounterLineCard(viewCtx, p, e),
       h('div', { className: 'sign-bar' },
-        h('button', { onclick: () => void run(async () => { await saveMeta(); await lform.save(); await render(); }) }, '儲存草稿'),
-        h('button', { className: 'primary', onclick: () => void run(async () => { await saveMeta(); await lform.save(); await svc.signEncounter(e.id); await render(); }) }, '簽章鎖定')),
+        h('button', { onclick: () => void run(async () => {
+          if (!(await confirmBlanks(lform.blanks(), '儲存草稿'))) return;
+          await saveMeta(); await lform.save(); await render();
+        }) }, '儲存草稿'),
+        h('button', { className: 'primary', onclick: () => void run(async () => {
+          if (!(await confirmBlanks(lform.blanks(), '簽章', '簽章後不可直接修改,只能建立新版本。'))) return;
+          await saveMeta(); await lform.save(); await svc.signEncounter(e.id); await render();
+        }) }, '簽章鎖定')),
       versionCard,
     ], `#/patient/${p.id}`);
     await refreshStatus();
@@ -778,6 +784,13 @@ async function main(): Promise<void> {
   void doSync();
 
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    // 有新版本接手時提醒重新整理(不自動重整,以免打斷正在寫的紀錄)
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || document.querySelector('.update-bar')) return;
+      const bar = h('button', { type: 'button', className: 'update-bar', onclick: () => location.reload() }, '已有新版本,存好紀錄後點這裡重新整理');
+      document.body.append(bar);
+    });
     void navigator.serviceWorker.register('./sw.js').catch(() => undefined);
   }
 }

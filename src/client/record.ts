@@ -14,6 +14,7 @@ import { examHistory, type ExamHistoryRow, type SoapContent } from '../shared/so
 import { intakeReadonly } from './intake';
 import { CONSENT_LABEL, getIssuer } from './billing';
 import { fetchWitness, fmtTs, witnessLabel } from './witness';
+import { cb04Readonly } from './ltcform';
 
 const STATUS = { draft: '草稿', signed: '已簽章', submitted: '已送出申報' } as const;
 const TRACK = { self_pay: '自費', ltc: '長照' } as const;
@@ -38,6 +39,12 @@ const kv = (k: string, v: string | null | undefined): HTMLElement | '' => (v ? h
 
 function ltcSummary(e: Encounter, r: LtcRecord | null, goalText: (ids: string[]) => string): HTMLElement {
   if (!r) return h('p', { className: 'muted' }, '尚無長照申報紀錄');
+  if (r.cb04) {
+    return h('div', { className: 'card ro' },
+      kv('地點', e.location ? LOC[e.location] : null),
+      cb04Readonly(e, r, { copy: false, goalText: goalText(goalIdsOf(r)) || undefined }),
+      e.status === 'submitted' ? kv('申報狀態', `${r.submission_status}・${SUBMISSION_STATUS[r.submission_status]}`) : '');
+  }
   return h('div', { className: 'card ro' },
     kv('服務代碼', e.service_code ? `${e.service_code} ${LTC_CODES[e.service_code]?.name ?? ''}` : null),
     kv('地點', e.location ? LOC[e.location] : null),
@@ -163,7 +170,7 @@ export async function buildPatientRecord(ctx: ViewCtx, patientId: string, opts: 
       ].filter(Boolean).join(';'));
       const one = content
         ? `${content.subjective.chief_complaint || '(未填主訴)'}${content.subjective.nprs.score !== null ? `・疼痛 ${content.subjective.nprs.score}/10` : ''}${content.objective.measures.length ? `・${content.objective.measures.map((m) => `${tests.find((t) => t.id === m.test_id)?.code ?? ''} ${m.value}${m.unit}`).join('、')}` : ''}`
-        : rec ? `${e.service_code ?? ''} ${rec.completion ?? ''}・${rec.executed_content ?? ''}` : '';
+        : rec ? `${e.service_code ?? ''} ${rec.completion ?? ''}・${rec.executed_content ?? ''}`.trim() : '';
       const detail = content ? soapReadonly(content, tests, exercises) : ltcSummary(e, rec, goalText);
       const actions = h('div', { className: 'no-print' }, h('a', { href: `#/encounter/${e.id}` }, '開啟這筆紀錄'));
       if (opts.full) block.append(h('div', { className: 'enc-ver' }, head, meta, detail));

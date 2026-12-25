@@ -35,6 +35,7 @@ function encounterFrozenCondition(): string {
   return `OLD.signed_at IS NOT NULL AND (${diff} OR NOT (OLD.status = NEW.status OR (OLD.status = 'signed' AND NEW.status = 'submitted')))`;
 }
 
+
 /** 依序執行的 migration。只能新增,不可修改既有項目。 */
 interface Migration {
   version: number;
@@ -234,6 +235,16 @@ const MIGRATIONS: readonly Migration[] = [
     name: '個案的 Google Chat 聯絡窗口(patients.chat_contacts)',
     sql: [],
     run: (db) => ensureColumns(db),
+  },
+  {
+    version: 14,
+    name: '長照紀錄改 CB04 服務紀錄排版:ltc_records.cb04,並把新欄位納入簽章鎖定',
+    sql: [],
+    run: (db) => {
+      ensureColumns(db);
+      db.exec('DROP TRIGGER IF EXISTS trg_ltc_records_locked_update');
+      db.exec(LTC_LOCK_UPDATE_SQL);
+    },
   },
 ];
 

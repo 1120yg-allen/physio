@@ -5,11 +5,13 @@
 //   - encounters / soap_notes / ltc_records / 字典表 的 created_at、updated_at
 //   - soap_notes / ltc_records 的 encounter_id(實現「1:1 對應 Encounter」)
 //   - ltc_contracts / ltc_staff / ltc_plans / ltc_quotas / ltc_suspensions(長照核銷預檢所需資料;規格 §4.2 要求檢查但 §2 未定義資料表)
-//   - patients.history_note、ltc_records.staff_id
+//   - patients.history_note、ltc_records.staff_id、ltc_records.cb04(CB04 服務紀錄排版欄位)
 //   - line_messages 整張表(LINE 外送佇列)
 //   - appointments 整張表(排程;規格 §5 需要但 §2 未定義)
 //   - exercises 的 category(介入類別)
 //   - favorites 的 kind / ref_id / sort_order(規格僅描述「個人常用清單」)
+
+import type { Cb04 } from './cb04';
 
 export type Gender = 'male' | 'female' | 'other';
 export type Track = 'ltc' | 'self_pay' | 'both';
@@ -120,6 +122,8 @@ export interface LtcRecord {
   /** 案家確認人(姓名/與個案關係) */
   family_ack?: string | null;
   submission_status: number;
+  /** CB04 服務紀錄排版的欄位(目標、評估、介入項目、指導等);舊紀錄為 null */
+  cb04: Cb04 | null;
   created_at: string;
   updated_at: string;
 }
@@ -532,6 +536,7 @@ export const TABLES: readonly TableDef[] = [
       { name: 'caution', type: 'text' },
       { name: 'family_ack', type: 'text' },
       { name: 'submission_status', type: 'integer', required: true, min: 0, max: 6 },
+      { name: 'cb04', type: 'json' },
       ...ts,
     ],
   },
