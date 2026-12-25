@@ -92,6 +92,8 @@ export interface LtcRecord {
   id: string;
   encounter_id: string;
   care_goal_id: string | null;
+  /** 本次對應的所有照顧目標 id,以逗號分隔(第一個同時寫入 care_goal_id);舊資料沒有此欄 */
+  care_goal_ids?: string | null;
   /** 服務人員(規格外新增:預檢「人員資格」需要) */
   staff_id: string | null;
   executed_content: string | null;
@@ -493,6 +495,7 @@ export const TABLES: readonly TableDef[] = [
       { name: 'id', type: 'text', required: true },
       { name: 'encounter_id', type: 'text', required: true },
       { name: 'care_goal_id', type: 'text' },
+      { name: 'care_goal_ids', type: 'text' },
       { name: 'staff_id', type: 'text' },
       { name: 'executed_content', type: 'text' },
       { name: 'completion', type: 'text' },

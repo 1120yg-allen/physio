@@ -43,6 +43,13 @@ interface Migration {
   run?: (db: DatabaseSync) => void;
 }
 
+/** 長照紀錄簽章後的修改鎖定(欄位清單依目前 schema 產生;新增欄位後需重建) */
+const LTC_LOCK_UPDATE_SQL = `CREATE TRIGGER trg_ltc_records_locked_update BEFORE UPDATE ON ltc_records
+         WHEN EXISTS (SELECT 1 FROM encounters e WHERE e.id = OLD.encounter_id AND e.signed_at IS NOT NULL
+                        AND julianday(NEW.updated_at) > julianday(e.signed_at))
+              AND (${tableDef('ltc_records').columns.filter((c) => !['submission_status', 'updated_at'].includes(c.name)).map((c) => `OLD.${c.name} IS NOT NEW.${c.name}`).join(' OR ')})
+         BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可修改'); END`;
+
 const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -149,11 +156,7 @@ const MIGRATIONS: readonly Migration[] = [
               AND EXISTS (SELECT 1 FROM encounters e WHERE e.id = NEW.encounter_id AND e.signed_at IS NOT NULL
                             AND julianday(NEW.updated_at) > julianday(e.signed_at))
          BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可新增內容'); END`,
-      `CREATE TRIGGER trg_ltc_records_locked_update BEFORE UPDATE ON ltc_records
-         WHEN EXISTS (SELECT 1 FROM encounters e WHERE e.id = OLD.encounter_id AND e.signed_at IS NOT NULL
-                        AND julianday(NEW.updated_at) > julianday(e.signed_at))
-              AND (${tableDef('ltc_records').columns.filter((c) => !['submission_status', 'updated_at'].includes(c.name)).map((c) => `OLD.${c.name} IS NOT NEW.${c.name}`).join(' OR ')})
-         BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可修改'); END`,
+      LTC_LOCK_UPDATE_SQL,
     ],
     run: (db) => ensureColumns(db),
   },
@@ -205,6 +208,16 @@ const MIGRATIONS: readonly Migration[] = [
       createTableSql('trips'),
       'CREATE INDEX IF NOT EXISTS idx_trips_trip_date ON trips(trip_date)',
     ],
+  },
+  {
+    version: 11,
+    name: '長照紀錄可對應多個照顧目標(ltc_records.care_goal_ids),並重建簽章鎖定觸發器',
+    sql: [],
+    run: (db) => {
+      ensureColumns(db);
+      db.exec('DROP TRIGGER IF EXISTS trg_ltc_records_locked_update');
+      db.exec(LTC_LOCK_UPDATE_SQL);
+    },
   },
 ];
 

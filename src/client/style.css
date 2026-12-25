@@ -241,3 +241,8 @@ button.mini { min-height: 36px; padding: 2px 12px; font-size: 15px; }
 .reslist .resurl { font-size: 13px; overflow-wrap: anywhere; }
 .reslist button { flex: none; }
 .resadd { display: grid; gap: 8px; margin-top: 12px; }
+
+/* 長照紀錄:照顧目標複選 */
+.goalpicks { display: grid; gap: 6px; }
+.goalpick { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-height: 44px; }
+.goalpick input { width: 20px; height: 20px; flex: none; }

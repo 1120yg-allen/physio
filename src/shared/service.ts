@@ -186,16 +186,20 @@ export class DataService {
   /** 儲存長照申報紀錄(1:1,有則更新)。已簽章拒絕。 */
   async saveLtcRecord(
     encounterId: string,
-    content: Pick<LtcRecord, 'care_goal_id' | 'staff_id' | 'executed_content' | 'completion' | 'feedback' | 'quota_month'>,
+    content: Pick<LtcRecord, 'care_goal_id' | 'staff_id' | 'executed_content' | 'completion' | 'feedback' | 'quota_month'> & { goal_ids?: string[] },
   ): Promise<LtcRecord> {
     const enc = await this.mustGetEncounter(encounterId);
     this.assertEditable(enc);
     const cur = await this.repo.getByEncounter('ltc_records', encounterId);
     const t = this.now();
+    const { goal_ids, ...rest } = content;
+    // 多個目標:第一個寫入 care_goal_id(預檢、匯出沿用),全部寫入 care_goal_ids
+    const ids = goal_ids ? [...new Set(goal_ids.filter(Boolean))] : null;
     const row: LtcRecord = {
       id: cur?.id ?? this.newId(),
       encounter_id: encounterId,
-      ...content,
+      ...rest,
+      ...(ids ? { care_goal_id: ids[0] ?? null, care_goal_ids: ids.length ? ids.join(',') : null } : {}),
       staff_id: content.staff_id,
       submission_status: cur?.submission_status ?? 0,
       created_at: cur?.created_at ?? t,

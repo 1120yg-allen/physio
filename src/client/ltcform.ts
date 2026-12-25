@@ -1,6 +1,6 @@
 // 長照申報紀錄:填寫表單(草稿)與簽章後的預檢、上傳、申報狀態追蹤。
 // 畫面含個案姓名與服務內容,不寫 log。
-import { LTC_CODES, LTC_CODE_LIST, SUBMISSION_STATUS, canCorrect, canTransition, deadlines, blockedIds, type PrecheckIssue, CHECK_NAMES } from '../shared/ltc';
+import { LTC_CODES, LTC_CODE_LIST, SUBMISSION_STATUS, goalIdsOf, canCorrect, canTransition, deadlines, blockedIds, type PrecheckIssue, CHECK_NAMES } from '../shared/ltc';
 import type { Encounter, Location, Patient } from '../shared/schema';
 import { todayTaipei } from '../shared/time';
 import { h } from './dom';
@@ -28,8 +28,14 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   loc.value = e.location ?? 'home';
   const staffSel = h('select', null, h('option', { value: '' }, staff.length ? '選擇服務人員…' : '尚未建立人員資料'), staff.map((s) => h('option', { value: s.id }, `${s.name}(Level ${s.ltc_level})`)));
   staffSel.value = rec?.staff_id ?? (staff.length === 1 ? (staff[0]?.id ?? '') : '');
-  const goal = h('select', null, h('option', { value: '' }, goals.length ? '選擇照顧目標…' : '此個案尚未設定目標'), goals.map((g) => h('option', { value: g.id }, g.description)));
-  goal.value = rec?.care_goal_id ?? '';
+  // 照顧目標可複選:一次服務常同時處理好幾個目標
+  const picked = new Set(goalIdsOf(rec));
+  const goalBoxes = goals.map((g) => {
+    const cb = h('input', { type: 'checkbox', value: g.id, checked: picked.has(g.id) });
+    return { cb, el: h('label', { className: 'goalpick' }, cb, ` ${g.description}`) };
+  });
+  const goal = h('div', { className: 'goalpicks' }, ...(goalBoxes.length ? goalBoxes.map((b) => b.el) : [h('span', { className: 'muted' }, '此個案尚未設定目標')]),
+    h('a', { href: `#/patient/${p.id}`, className: 'muted' }, '到個案頁新增目標'));
   const content = h('textarea', { value: rec?.executed_content ?? '', placeholder: '本次目標執行內容', lang: 'zh-TW' });
   const completion = h('input', { value: rec?.completion ?? '', placeholder: '完成度,例:完成 80%', lang: 'zh-TW' });
   const feedback = h('input', { value: rec?.feedback ?? '', placeholder: '個案/家屬回饋(選填)', lang: 'zh-TW' });
@@ -44,7 +50,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     ...warnings,
     h('div', { className: 'grid2' }, field('服務代碼 *', code), field('地點', loc)),
     h('div', { className: 'grid2' }, field('服務人員 *', staffSel), field('申報年月 *(須晚於服務年月)', quota)),
-    field('照顧目標 *', goal),
+    field('照顧目標 *(可複選)', goal),
     field('本次目標執行內容 *', content),
     h('div', { className: 'grid2' }, field('完成度 *', completion), field('回饋', feedback)),
   );
@@ -54,7 +60,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     save: async () => {
       await svc.updateEncounter(e.id, { service_code: code.value || null, location: (loc.value || null) as Location | null });
       await svc.saveLtcRecord(e.id, {
-        care_goal_id: goal.value || null, staff_id: staffSel.value || null, executed_content: content.value.trim() || null,
+        care_goal_id: null, goal_ids: goalBoxes.filter((b) => b.cb.checked).map((b) => b.cb.value), staff_id: staffSel.value || null, executed_content: content.value.trim() || null,
         completion: completion.value.trim() || null, feedback: feedback.value.trim() || null, quota_month: quota.value || null,
       });
     },
@@ -72,7 +78,8 @@ export function issueList(issues: PrecheckIssue[]): HTMLElement {
 export async function ltcLockedCard(ctx: ViewCtx, p: Patient, e: Encounter, isLatest: boolean): Promise<HTMLElement> {
   const { svc } = ctx;
   const rec = await svc.getLtcRecord(e.id);
-  const goal = rec?.care_goal_id ? (await svc.listGoals(p.id)).find((g) => g.id === rec.care_goal_id) : undefined;
+  const allGoals = await svc.listGoals(p.id);
+  const goalDesc = goalIdsOf(rec).map((id) => allGoals.find((g) => g.id === id)?.description).filter(Boolean).join('、');
   const staff = rec?.staff_id ? (await svc.listLtc('ltc_staff')).find((s) => s.id === rec.staff_id) : undefined;
   const msg = h('div');
   const run = async (fn: () => Promise<unknown>): Promise<void> => {
@@ -91,7 +98,7 @@ export async function ltcLockedCard(ctx: ViewCtx, p: Patient, e: Encounter, isLa
   card.append(
     row('服務代碼', e.service_code ? `${e.service_code} ${LTC_CODES[e.service_code]?.name ?? ''}` : null),
     row('服務人員', staff ? `${staff.name}(Level ${staff.ltc_level})` : null),
-    row('照顧目標', goal?.description),
+    row('照顧目標', goalDesc),
     row('執行內容', rec?.executed_content), row('完成度', rec?.completion), row('回饋', rec?.feedback), row('申報年月', rec?.quota_month),
   );
 

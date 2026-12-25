@@ -133,4 +133,17 @@ export async function loadDemoData(svc: DataService, today: string): Promise<voi
     phone: '0900-000-003', address: '臺北市示範區範例路 8 號 1 樓',
   });
   await svc.createAppointment({ patient_id: c.id, track: 'ltc', date: today, start: '13:30', end: '14:30' });
+  // 長照紀錄需要服務人員;示範用一位治療師,讓表單可以直接選
+  if ((await svc.listLtc('ltc_staff')).length === 0) {
+    await svc.createLtc('ltc_staff', { name: `${DEMO_PREFIX}治療師`, profession: 'PT', ltc_level: 2, valid_from: '2025-01-01', valid_to: null });
+  }
+  // 長照照顧目標通常不只一個(復能:移位、行走、如廁、居家運動)
+  for (const [description, deadlineDays] of [
+    ['能在扶手協助下自行由床移位到輪椅', 60],
+    ['使用助行器在室內獨立行走 10 公尺', 90],
+    ['能自行如廁(含穿脫褲子)', 90],
+    ['照顧者能正確協助每日居家運動', 30],
+  ] as const) {
+    await svc.createGoal({ patient_id: c.id, description, deadline: addDays(today, deadlineDays) });
+  }
 }

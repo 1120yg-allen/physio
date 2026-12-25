@@ -68,6 +68,14 @@ export function canTransition(from: number, to: number): boolean {
   return to === 1 && from >= 2 && from <= 5;
 }
 
+/** 長照紀錄對應的所有照顧目標(相容只有單一目標的舊資料) */
+export function goalIdsOf(r: Pick<LtcRecord, 'care_goal_id' | 'care_goal_ids'> | null | undefined): string[] {
+  if (!r) return [];
+  const many = (r.care_goal_ids ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (many.length) return many;
+  return r.care_goal_id ? [r.care_goal_id] : [];
+}
+
 /** 長照紀錄簽章/上傳必備欄位;回傳缺少的欄位名稱 */
 export function ltcMissingFields(e: Encounter, r: LtcRecord | null): string[] {
   const miss: string[] = [];
@@ -76,7 +84,7 @@ export function ltcMissingFields(e: Encounter, r: LtcRecord | null): string[] {
     miss.push('長照申報紀錄');
     return miss;
   }
-  if (!r.care_goal_id) miss.push('照顧目標');
+  if (goalIdsOf(r).length === 0) miss.push('照顧目標');
   if (!r.executed_content?.trim()) miss.push('本次目標執行內容');
   if (!r.completion?.trim()) miss.push('完成度');
   if (!r.quota_month) miss.push('申報年月');

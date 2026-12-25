@@ -1,7 +1,7 @@
 // 個案服務歷程總覽(6.1)與完整病歷列印/PDF(6.2)。
 // 內容為個案全部病歷(特種個資):只在畫面顯示或由使用者自行列印,不寫 log、不上傳。
 import type { CutoffData } from '../shared/norms';
-import { LTC_CODES, SUBMISSION_STATUS } from '../shared/ltc';
+import { LTC_CODES, SUBMISSION_STATUS, goalIdsOf } from '../shared/ltc';
 import type { Encounter, Exercise, LtcRecord, Patient, TestDef } from '../shared/schema';
 import { goalProgressFor, testsUsedBy, trendFor } from '../shared/trend';
 import { DomainError } from '../shared/validate';
@@ -36,12 +36,12 @@ function examTables(title: string, dates: string[], rows: ExamHistoryRow[], chun
 
 const kv = (k: string, v: string | null | undefined): HTMLElement | '' => (v ? h('div', null, h('span', { className: 'muted' }, `${k}:`), v) : '');
 
-function ltcSummary(e: Encounter, r: LtcRecord | null, goalText: (id: string | null) => string): HTMLElement {
+function ltcSummary(e: Encounter, r: LtcRecord | null, goalText: (ids: string[]) => string): HTMLElement {
   if (!r) return h('p', { className: 'muted' }, '尚無長照申報紀錄');
   return h('div', { className: 'card ro' },
     kv('服務代碼', e.service_code ? `${e.service_code} ${LTC_CODES[e.service_code]?.name ?? ''}` : null),
     kv('地點', e.location ? LOC[e.location] : null),
-    kv('照顧目標', goalText(r.care_goal_id)), kv('執行內容', r.executed_content), kv('完成度', r.completion), kv('回饋', r.feedback),
+    kv('照顧目標', goalText(goalIdsOf(r))), kv('執行內容', r.executed_content), kv('完成度', r.completion), kv('回饋', r.feedback),
     kv('申報年月', r.quota_month), e.status === 'submitted' ? kv('申報狀態', `${r.submission_status}・${SUBMISSION_STATUS[r.submission_status]}`) : '');
 }
 
@@ -60,7 +60,7 @@ export async function buildPatientRecord(ctx: ViewCtx, patientId: string, opts: 
   const goals = await svc.listGoals(patientId);
   const all = await svc.listEncounters(patientId);
   const roots = all.filter((e) => e.supersedes_id === null).sort((a, b) => a.service_date.localeCompare(b.service_date) || a.start_time.localeCompare(b.start_time) || a.created_at.localeCompare(b.created_at));
-  const goalText = (id: string | null): string => (id ? (goals.find((g) => g.id === id)?.description ?? '') : '');
+  const goalText = (ids: string[]): string => ids.map((id) => goals.find((g) => g.id === id)?.description).filter(Boolean).join('、');
 
   const root = h('div', { className: 'record' });
 
