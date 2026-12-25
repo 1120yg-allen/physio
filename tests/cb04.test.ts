@@ -221,7 +221,7 @@ describe('長照必填與預檢(CB04)', () => {
 
   it('有 CB04 內容時不再要求「照顧目標/完成度」;舊紀錄維持原規則', () => {
     expect(ltcMissingFields(enc('e1', '2026-10-10'), rec('e1', filled()))).toEqual([]);
-    expect(ltcMissingFields(enc('e1', '2026-10-10'), rec('e1', null))).toEqual(['照顧目標', '完成度']);
+    expect(ltcMissingFields(enc('e1', '2026-10-10'), rec('e1', null))).toEqual(['照顧目標', '指導建議摘要', '完成度']);
     expect(ltcMissingFields(enc('e1', '2026-10-10'), rec('e1', emptyCb04()))).toEqual(['指導對象', '短期目標', '指導建議']);
     expect(ltcMissingFields(enc('e1', '2026-10-10'), { ...rec('e1', filled()), feedback: null })).toEqual(['個案/案家回饋']);
   });

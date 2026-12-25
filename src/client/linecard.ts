@@ -3,7 +3,7 @@
 import { buildFamilySummary, jargonLeft, summaryToText } from '../shared/family';
 import { arriveMessages, chartFlex, departMessages, hepMessages, text } from '../shared/linemsg';
 import type { Encounter, Exercise, LineMessage, LineMessageKind, Patient } from '../shared/schema';
-import { DEFAULT_RESOURCES, parseResources, resourcesToText, type Resource } from '../shared/resources';
+import { DEFAULT_RESOURCES, isHttpUrl, parseResources, resourcesToText, type Resource } from '../shared/resources';
 import { h } from './dom';
 import { STATIC_MODE } from './env';
 import type { ViewCtx } from './schedule';
@@ -38,7 +38,7 @@ const RES_ON_KEY = 'physio.resources.on';
 export function getResources(): Resource[] {
   try {
     const raw = localStorage.getItem(RES_KEY);
-    if (raw) return parseResources(raw).resources;
+    if (raw !== null) return parseResources(raw).resources; // 空字串 = 治療師刪光了,不要退回預設
   } catch {
     /* 無法讀取時用預設 */
   }
@@ -253,20 +253,53 @@ export async function viewLibrary(ctx: ViewCtx): Promise<void> {
     });
     return h('div', { className: 'irow' }, h('div', { className: 'top' }, h('span', { className: 'badge' }, CAT[ex.category]), h('span', { className: 'nm' }, ex.name)), input);
   };
-  const resArea = h('textarea', { value: resourcesToText(getResources()), rows: 6, placeholder: '每行一個:名稱 | 網址', lang: 'zh-TW' });
+  // 運動資源網站:每個網站各自一列(可點開),最後一列可自行新增
+  let res = getResources();
   const resMsg = h('div');
+  const resSummary = h('summary');
+  const resList = h('ul', { className: 'reslist' });
+  // 刪除、還原預設不跳確認框(試用版的頁框會擋掉確認框),改成提供「復原」
+  const save = (next: Resource[], note: string, undoable = false): void => {
+    const prev = res;
+    res = next;
+    setResources(resourcesToText(res));
+    drawRes();
+    resMsg.replaceChildren(h('div', { className: 'ok row' }, note,
+      undoable ? h('button', { type: 'button', onclick: () => save(prev, '已復原') }, '復原') : null));
+  };
+  const drawRes = (): void => {
+    resSummary.textContent = `運動資源網站(${res.length} 個,附在居家運動訊息最後)`;
+    resList.replaceChildren(...(res.length
+      ? res.map((r, i) => h('li', null,
+          h('div', { className: 'resname' },
+            h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, r.name),
+            h('div', { className: 'muted resurl' }, r.url)),
+          h('button', { type: 'button', ariaLabel: `刪除 ${r.name}`, onclick: () => save(res.filter((_, j) => j !== i), `已移除「${r.name}」`, true) }, '刪除')))
+      : [h('li', { className: 'muted' }, '目前沒有網站,傳送訊息時不會附上。')]));
+  };
+  const nameIn = h('input', { type: 'text', placeholder: '網站名稱(可不填)', lang: 'zh-TW', autocomplete: 'off' });
+  const urlIn = h('input', { type: 'url', placeholder: 'https://…', inputMode: 'url', autocomplete: 'off' });
+  const add = (): void => {
+    const url = urlIn.value.trim();
+    if (!isHttpUrl(url)) { resMsg.replaceChildren(ctx.errorBox('網址需以 http:// 或 https:// 開頭')); urlIn.focus(); return; }
+    if (res.some((r) => r.url === url)) { resMsg.replaceChildren(ctx.errorBox('這個網址已經在清單裡了')); return; }
+    const name = nameIn.value.trim().replace(/\|/g, '/') || url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+    nameIn.value = ''; urlIn.value = '';
+    save([...res, { name, url }], `已新增「${name}」`);
+  };
+  urlIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  drawRes();
   const resCard = h('details', { className: 'card' },
-    h('summary', null, `運動資源網站(${getResources().length} 個,附在居家運動訊息最後)`),
-    h('p', { className: 'muted' }, '傳送居家運動與治療摘要時,會在最後附上這些網站,讓病人自行搜尋動作示範。訊息會註明「請以治療師示範與指示的動作和次數為準」。每行一個,格式:名稱 | 網址。此清單存在這台裝置的瀏覽器。'),
-    resArea, resMsg,
-    h('div', { className: 'row' },
-      h('button', { className: 'primary', onclick: () => {
-        const { resources, invalid } = parseResources(resArea.value);
-        if (invalid.length) { resMsg.replaceChildren(ctx.errorBox(`以下行的網址不是 http(s):// 開頭,未儲存:${invalid.join(';')}`)); return; }
-        setResources(resourcesToText(resources));
-        resMsg.replaceChildren(h('div', { className: 'ok' }, `已儲存 ${resources.length} 個網站`));
-      } }, '儲存'),
-      h('button', { onclick: () => { setResources(null); resArea.value = resourcesToText(DEFAULT_RESOURCES); resMsg.replaceChildren(h('div', { className: 'ok' }, '已還原預設清單')); } }, '還原預設')),
+    resSummary,
+    h('p', { className: 'muted' }, '傳送居家運動與治療摘要時,會在最後附上這些網站,讓病人自行搜尋動作示範。訊息會註明「請以治療師示範與指示的動作和次數為準」。點網站名稱可先打開確認內容。此清單存在這台裝置的瀏覽器。'),
+    resList,
+    h('div', { className: 'resadd' },
+      h('div', { className: 'muted' }, '新增網站'),
+      nameIn, urlIn,
+      h('div', { className: 'row' },
+        h('button', { type: 'button', className: 'primary', onclick: add }, '新增'),
+        h('button', { type: 'button', onclick: () => save([...DEFAULT_RESOURCES], '已還原預設的 4 個網站', true) }, '還原預設'))),
+    resMsg,
   );
 
   // 搜尋與類別篩選(只在畫面上過濾,不改資料)

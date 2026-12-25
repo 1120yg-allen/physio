@@ -51,6 +51,8 @@ export interface Patient {
   precautions: string | null;
   /** 歷史備註:匯入時無法結構化的原文(規格外新增,P5) */
   history_note: string | null;
+  /** Google Chat 聯絡窗口(家屬、個管等);{ list: ChatContact[] }。舊資料沒有此欄 */
+  chat_contacts?: { list: { role: string; name: string; url: string | null }[] } | null;
   created_at: string;
   updated_at: string;
   archived_at: string | null;
@@ -94,12 +96,31 @@ export interface LtcRecord {
   id: string;
   encounter_id: string;
   care_goal_id: string | null;
+  /** 本次對應的所有照顧目標 id,以逗號分隔(第一個同時寫入 care_goal_id);舊資料沒有此欄 */
+  care_goal_ids?: string | null;
   /** 服務人員(規格外新增:預檢「人員資格」需要) */
   staff_id: string | null;
   executed_content: string | null;
   completion: string | null;
   feedback: string | null;
   quota_month: string | null;
+  // ── 以下依衛福部「長照專業服務操作指引 附錄一:服務紀錄表」補齊(舊資料沒有這些欄位) ──
+  /** 服務指導對象,逗號分隔:patient 個案、caregiver 照顧者、aide 居服員、other 其他 */
+  guide_targets?: string | null;
+  /** 受指導的照顧者姓名(指引:學習之照顧者應為同一人/組) */
+  caregiver_name?: string | null;
+  /** 指導對象為「其他」時的說明 */
+  guide_other?: string | null;
+  /** 指導建議摘要(照管平台 C 碼必填) */
+  guidance_summary?: string | null;
+  /** 本次目標活動的協助程度:independent 獨立自主(他人監督)、partial 部份協助、full 完全協助 */
+  assist_level?: string | null;
+  /** 案家執行目標活動的情形、與上次比較、阻礙原因(回顧上次介入成效) */
+  review_last?: string | null;
+  /** 注意事項 */
+  caution?: string | null;
+  /** 案家確認人(姓名/與個案關係) */
+  family_ack?: string | null;
   submission_status: number;
   /** CB04 服務紀錄排版的欄位(目標、評估、介入項目、指導等);舊紀錄為 null */
   cb04: Cb04 | null;
@@ -141,6 +162,8 @@ export interface Goal {
   target_value: number | null;
   deadline: string | null;
   test_id: string | null;
+  /** 目標期程:short 短期、mid 中期、long 長期(指引:目標分短、中、長期並排序);舊資料沒有此欄 */
+  term?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -453,6 +476,7 @@ export const TABLES: readonly TableDef[] = [
       { name: 'referral_required', type: 'bool', required: true },
       { name: 'precautions', type: 'text' },
       { name: 'history_note', type: 'text' },
+      { name: 'chat_contacts', type: 'json' },
       ...ts,
       { name: 'archived_at', type: 'text' },
     ],
@@ -497,11 +521,20 @@ export const TABLES: readonly TableDef[] = [
       { name: 'id', type: 'text', required: true },
       { name: 'encounter_id', type: 'text', required: true },
       { name: 'care_goal_id', type: 'text' },
+      { name: 'care_goal_ids', type: 'text' },
       { name: 'staff_id', type: 'text' },
       { name: 'executed_content', type: 'text' },
       { name: 'completion', type: 'text' },
       { name: 'feedback', type: 'text' },
       { name: 'quota_month', type: 'text' },
+      { name: 'guide_targets', type: 'text' },
+      { name: 'caregiver_name', type: 'text' },
+      { name: 'guide_other', type: 'text' },
+      { name: 'guidance_summary', type: 'text' },
+      { name: 'assist_level', type: 'text', enum: ['independent', 'partial', 'full'] },
+      { name: 'review_last', type: 'text' },
+      { name: 'caution', type: 'text' },
+      { name: 'family_ack', type: 'text' },
       { name: 'submission_status', type: 'integer', required: true, min: 0, max: 6 },
       { name: 'cb04', type: 'json' },
       ...ts,
@@ -542,6 +575,7 @@ export const TABLES: readonly TableDef[] = [
       { name: 'target_value', type: 'real' },
       { name: 'deadline', type: 'text' },
       { name: 'test_id', type: 'text' },
+      { name: 'term', type: 'text', enum: ['short', 'mid', 'long'] },
       ...ts,
     ],
   },

@@ -5,12 +5,12 @@ import {
   RATING3_LABEL, RATING3_LIST, REABLEMENT_OPTIONS, REFERRAL_MAX_WORKDAYS, carryOver, referralOverdue, cb04BlankFields, composeContent, composeGuidance, workdaysBetween, cb04QualityWarnings, cb04Sections, composeGoal, needsInterval, normalizeCb04, normalizeTime, rocDate,
   type Cb04, type Cb04Goal, type Cb04Vitals, type ContentParts, type GoalParts, type GuidanceParts, type GoalTerm, type Rating3,
 } from '../shared/cb04';
-import { LTC_CODES, LTC_CODE_LIST, SUBMISSION_STATUS, canCorrect, canTransition, daysBetween, deadlines, blockedIds, type PrecheckIssue, CHECK_NAMES } from '../shared/ltc';
+import { ASSIST_LEVELS as LTC_ASSIST, GOAL_TERMS, LTC_CODES, LTC_CODE_LIST, SUBMISSION_STATUS, goalIdsOf, guideTargetText as legacyGuideTargetText, visitNumber, canCorrect, canTransition, daysBetween, deadlines, blockedIds, type PrecheckIssue, CHECK_NAMES } from '../shared/ltc';
 import type { Encounter, Goal, Location, LtcRecord, Patient, Phrase } from '../shared/schema';
 import type { DataService } from '../shared/service';
 import { todayTaipei } from '../shared/time';
 import { h } from './dom';
-import { phraseBox } from './phrases';
+import { appendPhrase, phraseBox } from './phrases';
 import type { ViewCtx } from './schedule';
 
 const LOC: Record<Location, string> = { home: '居家', facility: '機構', community: '社區' };
@@ -47,6 +47,14 @@ export function confirmBlanks(blanks: string[], action: string, warn?: string): 
 }
 
 const field = (label: string, ...els: (Node | null)[]): HTMLElement => h('div', null, h('label', { className: 'f' }, label), ...els);
+// 常用句(點一下加入,可再修改)。只是文字片段,不做任何判讀。
+const CONTENT_CHIPS = ['評估個案目前能力與居家環境', '與個案、案家討論最希望達成的事', '床↔輪椅移位訓練', '坐站訓練', '室內步行訓練', '上下樓梯訓練', '平衡訓練', '如廁動作訓練', '穿脫衣褲訓練', '肌力訓練', '關節活動度運動', '輔具使用訓練', '翻身與床上移動訓練', '跌倒預防衛教'];
+const GUIDE_CHIPS = ['指導照顧者轉位技巧與安全扶持位置', '指導照顧者陪同步行時站在患側後方', '教導每日居家運動(內容與次數見居家運動單)', '建議使用助行器/四腳拐', '建議浴室加裝扶手與止滑墊', '建議床邊加裝扶手、調整床高', '建議移除走道障礙物與電線', '提醒起身先坐穩再站起', '已拍示範影片傳給照顧者', '請照顧者記錄每日練習次數'];
+
+function chips(target: HTMLTextAreaElement | HTMLInputElement, list: readonly string[]): HTMLElement {
+  return h('div', { className: 'chips phr' }, ...list.map((t) => h('button', { type: 'button', className: 'chip', onclick: () => { target.value = appendPhrase(target.value, t); target.dispatchEvent(new Event('input', { bubbles: true })); } }, t)));
+}
+
 const section = (title: string, ...kids: (Node | null | string)[]): HTMLElement => h('section', { className: 'card sec cb04' }, h('h2', null, title), ...kids);
 
 const CUSTOM = '__custom__';
@@ -204,6 +212,19 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   const prevCb = prev?.record?.cb04 ? normalizeCb04(prev.record.cb04) : null;
   // 已有 CB04 內容就沿用;新紀錄從上一次帶入目標、自付額、指導對象與前次指導
   const c: Cb04 = rec?.cb04 ? normalizeCb04(rec.cb04) : carryOver(prevCb);
+  // 用舊版表單(附錄一欄位)開始寫、還沒簽章的草稿:把已填的內容帶進 CB04 排版,不讓它消失
+  if (rec && !rec.cb04) {
+    const keys = new Set((rec.guide_targets ?? '').split(',').filter(Boolean));
+    if (keys.size) {
+      c.guide_target.patient = keys.has('patient');
+      c.guide_target.family = keys.has('caregiver');
+      c.guide_target.family_note = rec.caregiver_name ?? '';
+      c.guide_target.other = keys.has('other') || keys.has('aide');
+      c.guide_target.other_note = [keys.has('aide') ? '居服員' : '', rec.guide_other ?? ''].filter(Boolean).join('、');
+    }
+    if (rec.guidance_summary) c.guidance = rec.guidance_summary;
+    if (rec.review_last) c.prev_guidance = [c.prev_guidance, rec.review_last].filter(Boolean).join('\n');
+  }
 
   // ── 專業人員與申報(原系統欄位) ──
   const code = h('select', null, h('option', { value: '' }, '選擇服務代碼…'), LTC_CODE_LIST.map((x) => h('option', { value: x }, `${x} ${LTC_CODES[x]!.name}`)));
@@ -213,8 +234,24 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   const staffSel = h('select', null, h('option', { value: '' }, staff.length ? '選擇服務人員…' : '尚未建立人員資料'), staff.map((s) => h('option', { value: s.id }, `${s.name}(Level ${s.ltc_level})`)));
   staffSel.value = rec?.staff_id ?? (prev?.record?.staff_id ?? (staff.length === 1 ? (staff[0]?.id ?? '') : ''));
   const quota = h('input', { type: 'month', value: rec?.quota_month ?? svc.defaultQuotaMonth(e.service_date) });
-  const careGoal = h('select', null, h('option', { value: '' }, goals.length ? '(選填)對應個案治療目標…' : '此個案尚未設定治療目標'), goals.map((g: Goal) => h('option', { value: g.id }, g.description)));
-  careGoal.value = rec?.care_goal_id ?? '';
+  // 對應個案治療目標(可複選,供目標進度追蹤與匯出)
+  const picked = new Set(goalIdsOf(rec));
+  const goalLabel = (g: Goal): string => (g.term && GOAL_TERMS[g.term] ? `[${GOAL_TERMS[g.term]}] ${g.description}` : g.description);
+  const goalBoxes = goals.map((g) => {
+    const cb = h('input', { type: 'checkbox', value: g.id, checked: picked.has(g.id) });
+    return { cb, el: h('label', { className: 'goalpick' }, cb, ` ${goalLabel(g)}`) };
+  });
+  const careGoal = h('div', { className: 'goalpicks' }, ...(goalBoxes.length ? goalBoxes.map((b) => b.el) : [h('span', { className: 'muted' }, '此個案尚未設定治療目標')]),
+    h('a', { href: `#/patient/${p.id}`, className: 'muted' }, '到個案頁新增目標'));
+  // 第幾次服務(附錄一「第[ ]次」)
+  const allEnc = await svc.listEncounters(p.id);
+  const activePlan = plans.find((x) => x.status === 'active' && x.start_date <= e.service_date && x.end_date >= e.service_date);
+  const visitInfo = h('div', { className: 'ref' });
+  const refreshVisit = (): void => {
+    visitInfo.textContent = code.value ? `本次為 ${code.value} 第 ${visitNumber(allEnc, { ...e, service_code: code.value }, activePlan?.start_date ?? null)} 次服務${activePlan ? `(計畫 ${activePlan.start_date} 起)` : ''};依指引同一目標以 12 次、6 個月內為原則。` : '';
+  };
+  code.addEventListener('change', refreshVisit);
+  refreshVisit();
 
   const warnings: HTMLElement[] = [];
   if (staff.length === 0) warnings.push(h('p', { className: 'precautions' }, '尚未建立服務人員資料,預檢「人員資格」會無法通過。請到「長照核銷 → 設定」新增。'));
@@ -272,6 +309,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
 
   const secVisit = section('訪視詳情',
     intervalLine,
+    visitInfo,
     referralBox,
     h('div', { className: 'grid2' },
       field('自付額(元)', copay),
@@ -322,7 +360,7 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     prevCb ? h('p', { className: 'muted' }, '目標已從上次紀錄帶入,達成率和完成程度請依這次狀況重新選擇。') : null,
     h('h3', null, '短期目標(1 個月)'), shortBox, fromGoals,
     h('h3', null, '長期目標(3 個月)'), ...goalRows('long', c.long_goals, prevCb?.long_goals ?? null),
-    field('對應個案治療目標(選填,供目標進度追蹤)', careGoal),
+    field('對應個案治療目標(可複選,供目標進度追蹤)', careGoal),
   );
 
   // ── 個案狀態評估 ──
@@ -352,7 +390,10 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
       { key: 'done', label: '執行內容(項目、次數)', placeholder: '例:坐到站訓練 10 下 × 2 組,股四頭肌等長收縮' },
       { key: 'response', label: '個案反應', placeholder: '例:第二組後段速度變慢,需口頭提醒膝蓋對齊腳尖' },
     ], composeContent, (t) => appendText(content, t));
-  const secContent = section('本次服務內容 *', content, phraseBox(svc, phrases, 'ltc_content', content), contentHelper,
+  const assist = h('select', null, h('option', { value: '' }, '選擇協助程度…'), Object.entries(LTC_ASSIST).map(([k, v]) => h('option', { value: k }, v)));
+  assist.value = rec?.assist_level ?? '';
+  const secContent = section('本次服務內容 *', content, chips(content, CONTENT_CHIPS), phraseBox(svc, phrases, 'ltc_content', content), contentHelper,
+    field('目標活動的協助程度', assist),
     field('個案/案家回饋 *(複製時會接在服務內容後面)', feedback));
 
   // ── 照顧者/個案學習成效、前次指導追蹤 ──
@@ -417,7 +458,9 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
       { key: 'who', label: '誰協助', placeholder: '例:女兒' },
       { key: 'caution', label: '注意事項', placeholder: '例:起身前先往前移臀部,頭暈就休息' },
     ], composeGuidance, (t) => appendText(guidance, t));
-  const secGuide = section('指導紀錄', field('指導建議 *', guidance, phraseBox(svc, phrases, 'ltc_guidance', guidance)), guideHelper);
+  const caution = h('input', { value: rec?.caution ?? '', placeholder: '注意事項(例:血壓高於 160 先休息)', lang: 'zh-TW' });
+  const secGuide = section('指導紀錄', field('指導建議 *', guidance, chips(guidance, GUIDE_CHIPS), phraseBox(svc, phrases, 'ltc_guidance', guidance)), guideHelper,
+    field('注意事項', caution));
 
   // ── 我的欄位(自訂) ──
   // 欄位名稱存在常用句庫(ltc_opt_field),每次紀錄都會出現;值只存在這筆紀錄
@@ -458,10 +501,12 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
   closeSum.rows = 4;
   const closeBox = field('結案報告 *', closeSum);
   closeBox.hidden = c.close_case !== true;
+  const ack = h('input', { value: rec?.family_ack ?? '', placeholder: '案家確認人(姓名/關係)', lang: 'zh-TW' });
   const secNext = section('下次訪視與結案',
     h('div', { className: 'grid2' }, field('下次訪視日期', nvDate), field('時間', nvTime)),
     h('div', { className: 'grid2' }, field('是否結案', yesNo(c.close_case, (v) => { c.close_case = v; closeBox.hidden = v !== true; })), field('輔評', yesNo(c.aux_eval, (v) => { c.aux_eval = v; }))),
     closeBox,
+    field('案家確認人', ack),
     h('p', { className: 'muted' }, '收據、契約書、簽名等文件請在照管系統上傳;本系統只保存紀錄內容。'));
 
   const secStaff = section('專業人員與申報',
@@ -493,8 +538,18 @@ export async function ltcDraftForm(ctx: ViewCtx, p: Patient, e: Encounter): Prom
     save: async () => {
       await svc.updateEncounter(e.id, { service_code: code.value || null, location: (loc.value || null) as Location | null });
       await svc.saveLtcRecord(e.id, {
-        care_goal_id: careGoal.value || null, staff_id: staffSel.value || null, executed_content: content.value.trim() || null,
+        care_goal_id: null, goal_ids: goalBoxes.filter((b) => b.cb.checked).map((b) => b.cb.value),
+        staff_id: staffSel.value || null, executed_content: content.value.trim() || null,
         completion: completion.trim() || null, feedback: feedback.value.trim() || null, quota_month: quota.value || null,
+        // 附錄一欄位同步寫一份,讓摘要、Google Chat 範本、匯出等既有功能照常讀得到
+        guide_targets: [gt.patient ? 'patient' : '', gt.family || gt.caregiver ? 'caregiver' : '', gt.other ? 'other' : ''].filter(Boolean).join(',') || null,
+        caregiver_name: [gt.family_note.trim(), gt.caregiver ? '外看' : ''].filter(Boolean).join('、') || null,
+        guide_other: gt.other ? (gt.other_note.trim() || null) : null,
+        guidance_summary: c.guidance.trim() || null,
+        assist_level: assist.value || null,
+        review_last: [c.prev_guidance.trim(), c.guidance_effect ? `指導追蹤成效:${c.guidance_effect}` : ''].filter(Boolean).join('\n') || null,
+        caution: caution.value.trim() || null,
+        family_ack: ack.value.trim() || null,
         cb04: c,
       });
     },
@@ -527,6 +582,9 @@ export function cb04Readonly(e: Encounter, r: LtcRecord, opts: { copy: boolean; 
     box.append(h('dt', null, s.label, btn ? ' ' : '', btn), h('dd', null, s.text, s.hint ? h('div', { className: 'muted' }, s.hint) : null));
   }
   if (opts.goalText) box.append(h('dt', null, '對應治療目標'), h('dd', null, opts.goalText));
+  if (r.assist_level) box.append(h('dt', null, '協助程度'), h('dd', null, LTC_ASSIST[r.assist_level] ?? r.assist_level));
+  if (r.caution) box.append(h('dt', null, '注意事項'), h('dd', null, r.caution));
+  if (r.family_ack) box.append(h('dt', null, '案家確認人'), h('dd', null, r.family_ack));
   if (r.quota_month) box.append(h('dt', null, '申報年月'), h('dd', null, r.quota_month));
   return box;
 }
@@ -542,7 +600,8 @@ export function issueList(issues: PrecheckIssue[]): HTMLElement {
 export async function ltcLockedCard(ctx: ViewCtx, p: Patient, e: Encounter, isLatest: boolean): Promise<HTMLElement> {
   const { svc } = ctx;
   const rec = await svc.getLtcRecord(e.id);
-  const goal = rec?.care_goal_id ? (await svc.listGoals(p.id)).find((g) => g.id === rec.care_goal_id) : undefined;
+  const allGoals = await svc.listGoals(p.id);
+  const goalDesc = goalIdsOf(rec).map((id) => allGoals.find((g) => g.id === id)?.description).filter(Boolean).join('、');
   const staff = rec?.staff_id ? (await svc.listLtc('ltc_staff')).find((s) => s.id === rec.staff_id) : undefined;
   const msg = h('div');
   const run = async (fn: () => Promise<unknown>): Promise<void> => {
@@ -556,20 +615,26 @@ export async function ltcLockedCard(ctx: ViewCtx, p: Patient, e: Encounter, isLa
     }
   };
 
-  const card = h('div', { className: 'card' }, h('h2', null, rec?.cb04 ? '服務紀錄(CB04 排版)' : '長照申報紀錄'));
+  const card = h('div', { className: 'card' }, h('h2', null, rec?.cb04 ? '服務紀錄(CB04 排版)' : '長照服務紀錄'));
   const row = (k: string, v: string | null | undefined): HTMLElement | '' => (v ? h('div', null, h('span', { className: 'muted' }, `${k}:`), v) : '');
   if (rec?.cb04) {
     card.append(
       row('服務人員', staff ? `${staff.name}(Level ${staff.ltc_level})` : null),
       h('p', { className: 'muted no-print' }, '每段旁的「複製」可把內容貼到照管系統對應欄位。'),
-      cb04Readonly(e, rec, { copy: true, goalText: goal?.description }),
+      cb04Readonly(e, rec, { copy: true, goalText: goalDesc || undefined }),
     );
   } else {
     card.append(
       row('服務代碼', e.service_code ? `${e.service_code} ${LTC_CODES[e.service_code]?.name ?? ''}` : null),
       row('服務人員', staff ? `${staff.name}(Level ${staff.ltc_level})` : null),
-      row('照顧目標', goal?.description),
-      row('執行內容', rec?.executed_content), row('完成度', rec?.completion), row('回饋', rec?.feedback), row('申報年月', rec?.quota_month),
+      row('照顧目標', goalDesc),
+      row('服務指導對象', legacyGuideTargetText(rec)),
+      row('回顧上次介入成效', rec?.review_last),
+      row('服務內容', rec?.executed_content),
+      row('協助程度', rec?.assist_level ? LTC_ASSIST[rec.assist_level] : null),
+      row('指導建議摘要', rec?.guidance_summary),
+      row('注意事項', rec?.caution),
+      row('完成度', rec?.completion), row('回饋', rec?.feedback), row('案家確認人', rec?.family_ack), row('申報年月', rec?.quota_month),
     );
   }
 

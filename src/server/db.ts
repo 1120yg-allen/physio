@@ -35,14 +35,6 @@ function encounterFrozenCondition(): string {
   return `OLD.signed_at IS NOT NULL AND (${diff} OR NOT (OLD.status = NEW.status OR (OLD.status = 'signed' AND NEW.status = 'submitted')))`;
 }
 
-/** 長照紀錄簽章鎖定:簽章後除申報狀態(submission_status)、updated_at 外任一欄位改動即擋下。欄位清單取自目前 schema。 */
-function ltcLockedUpdateTrigger(): string {
-  return `CREATE TRIGGER trg_ltc_records_locked_update BEFORE UPDATE ON ltc_records
-         WHEN EXISTS (SELECT 1 FROM encounters e WHERE e.id = OLD.encounter_id AND e.signed_at IS NOT NULL
-                        AND julianday(NEW.updated_at) > julianday(e.signed_at))
-              AND (${tableDef('ltc_records').columns.filter((c) => !['submission_status', 'updated_at'].includes(c.name)).map((c) => `OLD.${c.name} IS NOT NEW.${c.name}`).join(' OR ')})
-         BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可修改'); END`;
-}
 
 /** 依序執行的 migration。只能新增,不可修改既有項目。 */
 interface Migration {
@@ -51,6 +43,13 @@ interface Migration {
   sql: string[];
   run?: (db: DatabaseSync) => void;
 }
+
+/** 長照紀錄簽章後的修改鎖定(欄位清單依目前 schema 產生;新增欄位後需重建) */
+const LTC_LOCK_UPDATE_SQL = `CREATE TRIGGER trg_ltc_records_locked_update BEFORE UPDATE ON ltc_records
+         WHEN EXISTS (SELECT 1 FROM encounters e WHERE e.id = OLD.encounter_id AND e.signed_at IS NOT NULL
+                        AND julianday(NEW.updated_at) > julianday(e.signed_at))
+              AND (${tableDef('ltc_records').columns.filter((c) => !['submission_status', 'updated_at'].includes(c.name)).map((c) => `OLD.${c.name} IS NOT NEW.${c.name}`).join(' OR ')})
+         BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可修改'); END`;
 
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -158,7 +157,7 @@ const MIGRATIONS: readonly Migration[] = [
               AND EXISTS (SELECT 1 FROM encounters e WHERE e.id = NEW.encounter_id AND e.signed_at IS NOT NULL
                             AND julianday(NEW.updated_at) > julianday(e.signed_at))
          BEGIN SELECT RAISE(ABORT, '已簽章紀錄不可新增內容'); END`,
-      ltcLockedUpdateTrigger(),
+      LTC_LOCK_UPDATE_SQL,
     ],
     run: (db) => ensureColumns(db),
   },
@@ -213,12 +212,39 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 11,
-    name: '長照紀錄改 CB04 服務紀錄排版:ltc_records.cb04,並把新欄位納入簽章鎖定',
-    sql: [
-      'DROP TRIGGER IF EXISTS trg_ltc_records_locked_update',
-      ltcLockedUpdateTrigger(),
-    ],
+    name: '長照紀錄可對應多個照顧目標(ltc_records.care_goal_ids),並重建簽章鎖定觸發器',
+    sql: [],
+    run: (db) => {
+      ensureColumns(db);
+      db.exec('DROP TRIGGER IF EXISTS trg_ltc_records_locked_update');
+      db.exec(LTC_LOCK_UPDATE_SQL);
+    },
+  },
+  {
+    version: 12,
+    name: '長照紀錄依衛福部服務紀錄表補齊欄位(指導對象、指導建議摘要、協助程度等)、目標期程,並重建簽章鎖定觸發器',
+    sql: [],
+    run: (db) => {
+      ensureColumns(db);
+      db.exec('DROP TRIGGER IF EXISTS trg_ltc_records_locked_update');
+      db.exec(LTC_LOCK_UPDATE_SQL);
+    },
+  },
+  {
+    version: 13,
+    name: '個案的 Google Chat 聯絡窗口(patients.chat_contacts)',
+    sql: [],
     run: (db) => ensureColumns(db),
+  },
+  {
+    version: 14,
+    name: '長照紀錄改 CB04 服務紀錄排版:ltc_records.cb04,並把新欄位納入簽章鎖定',
+    sql: [],
+    run: (db) => {
+      ensureColumns(db);
+      db.exec('DROP TRIGGER IF EXISTS trg_ltc_records_locked_update');
+      db.exec(LTC_LOCK_UPDATE_SQL);
+    },
   },
 ];
 

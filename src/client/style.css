@@ -251,3 +251,42 @@ details.goalhelper { margin: 6px 0 0; }
 
 /* 新版本提醒 */
 .update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 60; min-height: 48px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-ink); border: 2px solid var(--warn-line); font-size: 16px; }
+
+/* 動作庫:運動資源網站清單 */
+.reslist { list-style: none; margin: 8px 0; padding: 0; }
+.reslist li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.reslist .resname { flex: 1; min-width: 0; }
+.reslist a { font-weight: 600; font-size: 17px; }
+.reslist .resurl { font-size: 13px; overflow-wrap: anywhere; }
+.reslist button { flex: none; }
+.resadd { display: grid; gap: 8px; margin-top: 12px; }
+
+/* 長照紀錄:照顧目標複選 */
+.goalpicks { display: grid; gap: 6px; }
+.goalpick { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-height: 44px; }
+.goalpick input { width: 20px; height: 20px; flex: none; }
+
+/* 排程:今日路線建議 */
+ol.route { list-style: none; padding: 0; margin: 10px 0; counter-reset: stop; }
+ol.route li { display: flex; align-items: center; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); counter-increment: stop; }
+ol.route li::before { content: counter(stop); flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--line); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+ol.route li .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+ol.route li button, ol.route li .btn { flex: none; min-width: 44px; padding-inline: 10px; }
+
+.goalpicks.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 6px; }
+.chips.phr { margin-top: 6px; }
+
+/* 排程:多日期月曆 */
+.calnav { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 6px; }
+.calnav button { min-width: 48px; font-size: 20px; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.calhead { text-align: center; font-size: 13px; color: var(--muted, #5b6770); padding: 2px 0; }
+.calday { min-height: 48px; padding: 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 16px; line-height: 1.1; }
+.calday small { font-size: 10px; color: var(--muted, #5b6770); white-space: nowrap; }
+.calday.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.calday.on small { color: #e6f2f5; }
+.calday.today { outline: 2px solid var(--brand); outline-offset: -2px; }
+.calday:disabled { opacity: .35; }
+.untilrow { flex-wrap: nowrap; align-items: center; }
+.untilrow span { white-space: nowrap; }
+.untilrow input { flex: 1; min-width: 0; width: auto; }

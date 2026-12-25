@@ -80,6 +80,7 @@ export class DataService {
       referral_required: input.referral_required,
       precautions: input.precautions ?? null,
       history_note: input.history_note ?? null,
+      chat_contacts: null,
       created_at: t,
       updated_at: t,
       archived_at: null,
@@ -186,16 +187,22 @@ export class DataService {
   /** 儲存長照申報紀錄(1:1,有則更新)。已簽章拒絕。 */
   async saveLtcRecord(
     encounterId: string,
-    content: Pick<LtcRecord, 'care_goal_id' | 'staff_id' | 'executed_content' | 'completion' | 'feedback' | 'quota_month'> & { cb04?: LtcRecord['cb04'] },
+    content: Pick<LtcRecord, 'care_goal_id' | 'staff_id' | 'executed_content' | 'completion' | 'feedback' | 'quota_month'> &
+      Partial<Pick<LtcRecord, 'guide_targets' | 'caregiver_name' | 'guide_other' | 'guidance_summary' | 'assist_level' | 'review_last' | 'caution' | 'family_ack'>> &
+      { goal_ids?: string[]; cb04?: LtcRecord['cb04'] },
   ): Promise<LtcRecord> {
     const enc = await this.mustGetEncounter(encounterId);
     this.assertEditable(enc);
     const cur = await this.repo.getByEncounter('ltc_records', encounterId);
     const t = this.now();
+    const { goal_ids, ...rest } = content;
+    // 多個目標:第一個寫入 care_goal_id(預檢、匯出沿用),全部寫入 care_goal_ids
+    const ids = goal_ids ? [...new Set(goal_ids.filter(Boolean))] : null;
     const row: LtcRecord = {
       id: cur?.id ?? this.newId(),
       encounter_id: encounterId,
-      ...content,
+      ...rest,
+      ...(ids ? { care_goal_id: ids[0] ?? null, care_goal_ids: ids.length ? ids.join(',') : null } : {}),
       staff_id: content.staff_id,
       // 未提供 cb04 時保留原值(舊版呼叫端只送舊欄位)
       cb04: content.cb04 === undefined ? (cur?.cb04 ?? null) : content.cb04,
@@ -394,6 +401,18 @@ export class DataService {
     if (dates.length > MAX_RECURRING) throw new DomainError('too_many', `一次最多建立 ${MAX_RECURRING} 筆,目前會建立 ${dates.length} 筆;請減少週數或星期`);
     if (input.start >= input.end) throw new DomainError('invalid_time', '結束時間需晚於開始時間');
     const { weekdays: _w, weeks: _n, ...base } = input;
+    const out: Appointment[] = [];
+    for (const date of dates) out.push(await this.createAppointment({ ...base, date }));
+    return out;
+  }
+
+  /** 一次建立多個日期的行程(日曆勾選、每週/隔週、每月第幾週都會先算成日期再呼叫) */
+  async createAppointmentsOnDates(input: Omit<Parameters<DataService['createAppointment']>[0], 'date'> & { dates: string[] }): Promise<Appointment[]> {
+    const dates = [...new Set(input.dates)].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    if (dates.length === 0) throw new DomainError('required', '請至少選一個日期');
+    if (dates.length > MAX_RECURRING) throw new DomainError('too_many', `一次最多建立 ${MAX_RECURRING} 筆,目前選了 ${dates.length} 筆;請縮短期間或少選幾天`);
+    if (input.start >= input.end) throw new DomainError('invalid_time', '結束時間需晚於開始時間');
+    const { dates: _d, ...base } = input;
     const out: Appointment[] = [];
     for (const date of dates) out.push(await this.createAppointment({ ...base, date }));
     return out;
@@ -955,7 +974,7 @@ export class DataService {
     return this.repo.list('exercises').then((r) => r.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')));
   }
 
-  async createGoal(input: Pick<Goal, 'patient_id' | 'description'> & Partial<Pick<Goal, 'baseline_value' | 'target_value' | 'deadline' | 'test_id'>>): Promise<Goal> {
+  async createGoal(input: Pick<Goal, 'patient_id' | 'description'> & Partial<Pick<Goal, 'baseline_value' | 'target_value' | 'deadline' | 'test_id' | 'term'>>): Promise<Goal> {
     const t = this.now();
     const row: Goal = {
       id: this.newId(),
@@ -965,6 +984,7 @@ export class DataService {
       target_value: input.target_value ?? null,
       deadline: input.deadline ?? null,
       test_id: input.test_id ?? null,
+      ...(input.term ? { term: input.term } : {}),
       created_at: t,
       updated_at: t,
     };
@@ -973,7 +993,9 @@ export class DataService {
   }
 
   listGoals(patientId: string): Promise<Goal[]> {
-    return this.repo.list('goals').then((r) => r.filter((g) => g.patient_id === patientId).sort((a, b) => a.created_at.localeCompare(b.created_at)));
+    // 依期程(短 → 中 → 長 → 未設定)再依建立時間排序
+    const rank = (t: string | null | undefined): number => ({ short: 0, mid: 1, long: 2 })[t ?? ''] ?? 3;
+    return this.repo.list('goals').then((r) => r.filter((g) => g.patient_id === patientId).sort((a, b) => rank(a.term) - rank(b.term) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)));
   }
 
   /**

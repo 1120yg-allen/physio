@@ -1,7 +1,8 @@
 // 排程畫面:日/週檢視、新增/編輯行程、從行程一鍵開啟服務紀錄、同日地址排序提示。
 // 畫面含個案姓名與地址(個資),不寫 log。
 import type { Appointment, Encounter, EncounterTrack, Patient } from '../shared/schema';
-import { addDays, addressOrder, appointmentsOn, dateOf, MAX_RECURRING, orderDiffersFromTime, recurringDates, overlappingIds, timeOf, weekDates, weekdayLabel } from '../shared/schedule';
+import { addDays, addressOrder, appointmentsOn, dateOf, MAX_RECURRING, addMonths, monthGrid, sameDayMonthsLater, monthlyNthDates, weeklyDates, overlappingIds, timeOf, weekDates, weekdayLabel } from '../shared/schedule';
+import { addMinutes, appleLegUrl, minutesBetween, routeLegs, suggestSlots } from '../shared/route';
 import type { DataService } from '../shared/service';
 import { todayTaipei } from '../shared/time';
 import { DomainError } from '../shared/validate';
@@ -45,6 +46,23 @@ async function fetchGcalStatus(): Promise<GcalStatus | null> {
     return res.ok ? ((await res.json()) as GcalStatus) : null;
   } catch {
     return null; // 離線或服務未回應:排程仍可正常使用
+  }
+}
+
+const ORIGIN_KEY = 'physio.route.origin';
+const BACK_KEY = 'physio.route.back';
+function getPref(k: string, d: string): string {
+  try {
+    return localStorage.getItem(k) ?? d;
+  } catch {
+    return d;
+  }
+}
+function setPref(k: string, v: string): void {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* 無法儲存就只在這次有效 */
   }
 }
 
@@ -118,17 +136,64 @@ export function scheduleViews(ctx: ViewCtx): {
     );
   }
 
-  /** 同日地址排序提示:只提示相近地點的先後,不是路線規劃 */
-  function routeHint(day: Appointment[], patients: Map<string, Patient>): HTMLElement | null {
-    const withAddr = day.filter((a) => a.status !== 'cancelled');
-    if (withAddr.length < 2) return null;
-    const ordered = addressOrder(withAddr);
-    const differs = orderDiffersFromTime(withAddr);
-    return h('div', { className: 'card' },
-      h('h2', null, '同日地址排序提示'),
-      h('p', { className: 'muted' }, differs ? '依地址把相近的地點排在一起(縣市 → 區 → 路 → 門牌)。僅供參考,不是路線規劃,請自行考量時間與交通。' : '目前的時間順序與地址分區順序一致。'),
-      h('ol', null, ordered.map((a) => h('li', null, `${timeOf(a.start_at)} ${a.patient_id ? (patients.get(a.patient_id)?.name ?? '') : (a.title ?? '未指定個案')}｜${a.location_text ?? '(無地址)'}`))),
-    );
+  /** 當日路線:出發點自填、順序可調整,一鍵開 Google 地圖看整天路線(只給建議,不改行程時間) */
+  function routeCard(day: Appointment[], patients: Map<string, Patient>): HTMLElement | null {
+    const live = day.filter((a) => a.status !== 'cancelled');
+    if (live.length === 0) return null;
+    const addrOf = (a: Appointment): string => (a.location_text ?? (a.patient_id ? patients.get(a.patient_id)?.address : null) ?? '').trim();
+    const nameOf = (a: Appointment): string => (a.patient_id ? (patients.get(a.patient_id)?.name ?? '') : (a.title ?? '未指定個案'));
+    let order = [...live];
+    const originIn = h('input', { value: getPref(ORIGIN_KEY, ''), placeholder: '例:你家或工作室地址(只存在這台裝置)', lang: 'zh-TW', autocomplete: 'street-address' });
+    const backCb = h('input', { type: 'checkbox', checked: getPref(BACK_KEY, '1') === '1' });
+    const listEl = h('ol', { className: 'route' });
+    const linksEl = h('div', { className: 'row' });
+    const noteEl = h('div');
+
+    const draw = (): void => {
+      const origin = originIn.value.trim();
+      const stops = order.map(addrOf);
+      listEl.replaceChildren(...order.map((a, i) => {
+        const move = (d: -1 | 1): void => {
+          const j = i + d;
+          if (j < 0 || j >= order.length) return;
+          const next = [...order];
+          [next[i], next[j]] = [next[j] as Appointment, next[i] as Appointment];
+          order = next;
+          draw();
+        };
+        const prev = i === 0 ? origin : stops[i - 1] ?? '';
+        const addr = stops[i] ?? '';
+        return h('li', null,
+          h('div', { className: 'grow' },
+            h('strong', null, `${timeOf(a.start_at)} ${nameOf(a)}`),
+            h('div', { className: addr ? 'muted' : 'warn-text' }, addr || '沒有地址,請到行程或個案資料補上')),
+          addr ? h('a', { className: 'btn', href: appleLegUrl(prev, addr), target: '_blank', rel: 'noopener noreferrer', ariaLabel: `Apple 地圖導航到 ${nameOf(a)}` }, '導航') : null,
+          h('button', { type: 'button', disabled: i === 0, ariaLabel: '往前移', onclick: () => move(-1) }, '↑'),
+          h('button', { type: 'button', disabled: i === order.length - 1, ariaLabel: '往後移', onclick: () => move(1) }, '↓'));
+      }));
+      const withAddr = stops.filter(Boolean);
+      const legs = withAddr.length ? routeLegs(origin, withAddr, backCb.checked) : [];
+      linksEl.replaceChildren(...legs.map((u, i) => h('a', { className: 'btn primary', href: u, target: '_blank', rel: 'noopener noreferrer' }, legs.length > 1 ? `Google 地圖路線(第 ${i + 1} 段)` : '在 Google 地圖看整天路線')));
+      const sameAsTime = order.every((a, i) => a.id === live[i]?.id);
+      noteEl.replaceChildren(
+        !origin ? h('p', { className: 'muted' }, '沒填出發地址時,Google 地圖會從你目前的位置出發。') : '',
+        sameAsTime ? '' : h('p', { className: 'muted' }, '目前的順序和行程時間不同。這裡只是試排路線,不會改行程;確定要換再到各行程按「編輯」調整時間。'),
+      );
+    };
+    originIn.addEventListener('change', () => { setPref(ORIGIN_KEY, originIn.value.trim()); draw(); });
+    backCb.addEventListener('change', () => { setPref(BACK_KEY, backCb.checked ? '1' : '0'); draw(); });
+    draw();
+
+    return h('details', { className: 'card', open: true },
+      h('summary', null, `今日路線建議(${live.length} 站)`),
+      h('label', { className: 'f' }, '出發地址'), originIn,
+      h('label', { className: 'muted' }, backCb, ' 最後回到出發地'),
+      listEl,
+      h('div', { className: 'row' },
+        h('button', { type: 'button', onclick: () => { order = [...live]; draw(); } }, '依時間'),
+        live.length > 1 ? h('button', { type: 'button', onclick: () => { order = addressOrder(live); draw(); } }, '依地址相近') : null),
+      linksEl, noteEl,
+      h('p', { className: 'muted' }, '按下地圖按鈕時,出發地與各站地址(不含姓名)才會交給 Google 或 Apple 地圖,由地圖計算車程。實際怎麼排由你決定。'));
   }
 
   /** 呼叫伺服器的 JSON 端點;錯誤時回傳伺服器給的中文說明 */
@@ -239,7 +304,7 @@ export function scheduleViews(ctx: ViewCtx): {
           h('a', { className: 'btn primary', href: `#/schedule/new/${mode === 'day' ? date : todayTaipei()}` }, '＋ 新增行程'))),
       msg,
       ...sections,
-      mode === 'day' ? routeHint(appointmentsOn(all, date), patients) : null,
+      mode === 'day' ? routeCard(appointmentsOn(all, date), patients) : null,
       gcalEl,
     ]);
     await ctx.refreshStatus();
@@ -264,38 +329,141 @@ export function scheduleViews(ctx: ViewCtx): {
     const note = h('input', { value: cur?.note ?? '', placeholder: '備註(選填)', lang: 'zh-TW' });
     let locTouched = cur !== null;
 
-    // 重複預約(只有新增時):勾選星期幾 + 連續幾週;不勾就是單次
-    const picked = new Set<number>();
-    const weeksIn = h('input', { type: 'number', min: '1', max: '26', value: '8', inputMode: 'numeric', className: 'weeks' });
+    // 多個日期(只有新增時):先用規則(每週/隔週、每月第幾個星期幾)產生,再在月曆上點選增減。沒選任何日期就是單次。
+    type RepeatMode = 'weekly' | 'monthly' | 'manual';
+    let mode: RepeatMode = 'weekly';
+    const picked = new Set<number>(); // 星期幾
+    const nths = new Set<number>(); // 每月第幾個
+    const added = new Set<string>(); // 月曆上手動加的
+    const removed = new Set<string>(); // 月曆上手動拿掉的
+    const today = todayTaipei();
+    const untilIn = h('input', { type: 'date', value: addDays(dateIn.value || today, 8 * 7 - 1) });
+    const everySel = h('select', null, h('option', { value: '1' }, '每週'), h('option', { value: '2' }, '隔週'), h('option', { value: '3' }, '每 3 週'), h('option', { value: '4' }, '每 4 週'));
     const repeatInfo = h('p', { className: 'muted' });
-    const repeatDates = (): string[] => recurringDates(dateIn.value, [...picked], Number(weeksIn.value) || 1);
-    const refreshRepeat = (): void => {
-      if (picked.size === 0) { repeatInfo.textContent = '不勾選就是單次行程。'; return; }
-      const ds = repeatDates();
-      const head = ds.slice(0, 6).map((d) => `${d.slice(5)}(${weekdayLabel(d).slice(1)})`).join('、');
-      repeatInfo.textContent = ds.length > MAX_RECURRING
-        ? `會建立 ${ds.length} 筆,超過上限 ${MAX_RECURRING} 筆,請減少週數。`
-        : `將建立 ${ds.length} 筆:${head}${ds.length > 6 ? `… 到 ${ds[ds.length - 1]}` : ''}`;
+    const ruleDates = (): string[] => {
+      const start = dateIn.value || today;
+      if (mode === 'weekly') return weeklyDates(start, untilIn.value, [...picked], Number(everySel.value));
+      if (mode === 'monthly') return monthlyNthDates(start, untilIn.value, [...picked], [...nths]);
+      return [];
     };
-    const dayBtns = [1, 2, 3, 4, 5, 6, 0].map((d) => {
-      const b = h('button', { type: 'button', ariaPressed: 'false' }, ['日', '一', '二', '三', '四', '五', '六'][d] as string);
-      b.addEventListener('click', () => {
-        if (picked.has(d)) picked.delete(d); else picked.add(d);
-        b.classList.toggle('on', picked.has(d));
-        b.setAttribute('aria-pressed', String(picked.has(d)));
-        refreshRepeat();
+    const repeatDates = (): string[] => {
+      const set = new Set(ruleDates());
+      for (const d of added) set.add(d);
+      for (const d of removed) set.delete(d);
+      return [...set].sort();
+    };
+
+    // 月曆
+    let calMonth = (dateIn.value || today).slice(0, 7);
+    const calTitle = h('strong');
+    const calGrid = h('div', { className: 'cal', role: 'grid' });
+    const busy = new Map<string, number>();
+    const loadBusy = async (): Promise<void> => {
+      const cells = monthGrid(calMonth).filter((d): d is string => d !== null);
+      const list = await svc.listAppointments(cells[0]!, cells[cells.length - 1]!);
+      busy.clear();
+      for (const x of list) if (x.status !== 'cancelled') { const d = dateOf(x.start_at); busy.set(d, (busy.get(d) ?? 0) + 1); }
+    };
+    const drawCal = (): void => {
+      const [y, m] = calMonth.split('-');
+      calTitle.textContent = `${y} 年 ${Number(m)} 月`;
+      const chosen = new Set(repeatDates());
+      calGrid.replaceChildren(
+        ...['一', '二', '三', '四', '五', '六', '日'].map((w) => h('div', { className: 'calhead' }, w)),
+        ...monthGrid(calMonth).map((d) => {
+          if (!d) return h('div', { className: 'calempty' });
+          const on = chosen.has(d);
+          const n = busy.get(d) ?? 0;
+          const b = h('button', { type: 'button', className: `calday${on ? ' on' : ''}${d === today ? ' today' : ''}`, disabled: d < today, ariaPressed: String(on), title: n ? `這天已有 ${n} 個行程` : '' },
+            h('span', null, String(Number(d.slice(8)))), n ? h('small', null, `${n} 行程`) : null);
+          b.addEventListener('click', () => {
+            const inRule = ruleDates().includes(d);
+            if (on) { if (inRule) removed.add(d); added.delete(d); }
+            else { if (inRule) removed.delete(d); else added.add(d); }
+            refreshRepeat();
+          });
+          return b;
+        }));
+    };
+    const goMonth = async (n: number): Promise<void> => { calMonth = addMonths(calMonth, n); await loadBusy(); drawCal(); };
+
+    const refreshRepeat = (jump = false): void => {
+      const ds = repeatDates();
+      // 改規則後,若目前月曆這個月沒有任何選到的日期,跳到第一個選到的月份
+      if (jump && ds.length > 0 && !ds.some((d) => d.startsWith(calMonth))) {
+        calMonth = ds[0]!.slice(0, 7);
+        void loadBusy().then(drawCal);
+      }
+      drawCal();
+      if (ds.length === 0) { repeatInfo.textContent = '還沒選日期:儲存時只建立上面「日期」那一天的單次行程。'; return; }
+      const head = ds.slice(0, 8).map((d) => `${d.slice(5)}(${weekdayLabel(d).slice(1)})`).join('、');
+      repeatInfo.textContent = ds.length > MAX_RECURRING
+        ? `選了 ${ds.length} 筆,超過一次上限 ${MAX_RECURRING} 筆,請縮短期間或少選幾天。`
+        : `將建立 ${ds.length} 筆:${head}${ds.length > 8 ? `… 到 ${ds[ds.length - 1]}` : ''}`;
+    };
+    const toggleBtn = (label: string, set: Set<number>, v: number): HTMLButtonElement => {
+      const btn = h('button', { type: 'button', ariaPressed: 'false' }, label);
+      btn.addEventListener('click', () => {
+        if (set.has(v)) set.delete(v); else set.add(v);
+        btn.classList.toggle('on', set.has(v));
+        btn.setAttribute('aria-pressed', String(set.has(v)));
+        refreshRepeat(true);
       });
-      return b;
-    });
-    weeksIn.addEventListener('input', refreshRepeat);
-    dateIn.addEventListener('change', refreshRepeat);
-    refreshRepeat();
-    const repeatCard = cur ? null : h('details', { className: 'repeat' },
-      h('summary', null, '重複預約(每週固定時段)'),
-      h('label', { className: 'f' }, '每週的哪幾天'),
+      return btn;
+    };
+    const dayBtns = [1, 2, 3, 4, 5, 6, 0].map((d) => toggleBtn(['日', '一', '二', '三', '四', '五', '六'][d] as string, picked, d));
+    const nthBtns = [1, 2, 3, 4, -1].map((n) => toggleBtn(n === -1 ? '最後' : `第 ${n}`, nths, n));
+    const weeklyRow = h('div', { className: 'row' }, everySel);
+    const monthlyRow = h('div', null, h('label', { className: 'f' }, '每月第幾個(例:第 1、第 2 = 每月第一、二個星期三)'), h('div', { className: 'seg days', role: 'group', ariaLabel: '每月第幾個' }, ...nthBtns));
+    const ruleBox = h('div', null,
+      h('label', { className: 'f' }, '星期幾'),
       h('div', { className: 'seg days', role: 'group', ariaLabel: '重複的星期' }, ...dayBtns),
-      h('div', { className: 'row' }, h('span', null, '連續'), weeksIn, h('span', null, '週(從上面的日期起算)')),
-      repeatInfo);
+      weeklyRow, monthlyRow,
+      h('div', { className: 'row untilrow' }, h('span', null, '從上面的日期到'), untilIn),
+      h('div', { className: 'chips' },
+        ...[['到月底', 0], ['1 個月', 1], ['2 個月', 2], ['3 個月', 3], ['半年', 6]].map(([lbl, n]) => h('button', { type: 'button', className: 'chip', onclick: () => {
+          const start = dateIn.value || today;
+          untilIn.value = n === 0 ? monthGrid(start.slice(0, 7)).filter((x): x is string => x !== null).pop()! : addDays(sameDayMonthsLater(start, n as number), -1);
+          refreshRepeat(true);
+        } }, lbl as string))));
+    const modeBtns = ([['weekly', '每週/隔週'], ['monthly', '每月第幾週'], ['manual', '自己點日期']] as [RepeatMode, string][]).map(([m, lbl]) => {
+      const btn = h('button', { type: 'button', className: m === mode ? 'on' : '' }, lbl);
+      btn.addEventListener('click', () => {
+        mode = m;
+        modeBtns.forEach((x, i) => x.classList.toggle('on', (['weekly', 'monthly', 'manual'] as RepeatMode[])[i] === m));
+        ruleBox.hidden = m === 'manual';
+        weeklyRow.hidden = m !== 'weekly';
+        monthlyRow.hidden = m !== 'monthly';
+        if (m === 'monthly' && untilIn.value < addDays(dateIn.value || today, 80)) untilIn.value = addDays(dateIn.value || today, 91);
+        if (m === 'manual' && repeatDates().length === 0 && dateIn.value) added.add(dateIn.value);
+        refreshRepeat(true);
+      });
+      return btn;
+    });
+    monthlyRow.hidden = true;
+    everySel.addEventListener('change', () => refreshRepeat(true));
+    untilIn.addEventListener('change', () => refreshRepeat(true));
+    dateIn.addEventListener('change', () => {
+      if (dateIn.value && dateIn.value.slice(0, 7) !== calMonth) { calMonth = dateIn.value.slice(0, 7); void loadBusy().then(drawCal); }
+      refreshRepeat();
+    });
+    const clearAll = (): void => {
+      picked.clear(); nths.clear(); added.clear(); removed.clear();
+      [...dayBtns, ...nthBtns].forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
+      refreshRepeat();
+    };
+    const repeatCard = cur ? null : h('details', { className: 'repeat' },
+      h('summary', null, '重複預約/多個日期'),
+      h('div', { className: 'seg', role: 'group', ariaLabel: '選日期的方式' }, ...modeBtns),
+      ruleBox,
+      h('div', { className: 'calnav' },
+        h('button', { type: 'button', ariaLabel: '上個月', onclick: () => void goMonth(-1) }, '‹'), calTitle,
+        h('button', { type: 'button', ariaLabel: '下個月', onclick: () => void goMonth(1) }, '›')),
+      calGrid,
+      h('p', { className: 'muted' }, '月曆上點一下可加入或取消那一天;數字下方的「行程」是那天已經排了幾個。'),
+      repeatInfo,
+      h('div', { className: 'row' }, h('button', { type: 'button', onclick: clearAll }, '清除所有選擇')));
+    if (!cur) void loadBusy().then(() => refreshRepeat());
 
     loc.addEventListener('input', () => (locTouched = true));
     patientSel.addEventListener('change', () => {
@@ -305,6 +473,21 @@ export function scheduleViews(ctx: ViewCtx): {
       if (p.track !== 'both') trackSel.value = p.track;
     });
 
+    // 建議時間:依當天其他行程,前後各留交通時間,列出可以排的開始時間
+    const slotEl = h('div', { className: 'chips' });
+    const refreshSlots = async (): Promise<void> => {
+      const d = dateIn.value;
+      if (!d) { slotEl.replaceChildren(); return; }
+      const dur = Math.max(minutesBetween(timeValue(startIn), timeValue(endIn)), 30);
+      const others = (await svc.listAppointments(d, d)).filter((a) => a.status !== 'cancelled' && a.id !== cur?.id && dateOf(a.start_at) === d);
+      const slots = suggestSlots(others.map((a) => ({ start: timeOf(a.start_at), end: timeOf(a.end_at) })), dur);
+      slotEl.replaceChildren(...(slots.length
+        ? slots.map((t) => h('button', { type: 'button', className: 'chip', onclick: () => { startIn.value = t; endIn.value = addMinutes(t, dur); } }, `${t}–${addMinutes(t, dur)}`))
+        : [h('span', { className: 'muted' }, '這天 08:00–18:00 已經排滿(含前後 30 分鐘交通時間)。')]));
+    };
+    dateIn.addEventListener('change', () => void refreshSlots());
+    void refreshSlots();
+
     const save = async (): Promise<void> => {
       msg.replaceChildren();
       try {
@@ -313,8 +496,10 @@ export function scheduleViews(ctx: ViewCtx): {
           await svc.updateAppointment(cur.id, { ...base, ...(locked ? {} : { patient_id: patientSel.value || null }) });
         } else {
           if (!patientSel.value) throw new DomainError('required', '請選擇個案');
-          if (picked.size > 0) {
-            const made = await svc.createRecurringAppointments({ ...base, patient_id: patientSel.value, weekdays: [...picked], weeks: Number(weeksIn.value) || 1 });
+          const dates = repeatDates();
+          if (dates.length > 0) {
+            const { date: _d, ...rest } = base;
+            const made = await svc.createAppointmentsOnDates({ ...rest, patient_id: patientSel.value, dates });
             void ctx.doSync();
             location.hash = `#/schedule/week/${made[0]?.start_at.slice(0, 10) ?? dateIn.value}`;
             return;
@@ -335,6 +520,7 @@ export function scheduleViews(ctx: ViewCtx): {
         f('個案', patientSel),
         h('div', { className: 'grid2' }, f('日期', dateIn), f('軌別', trackSel)),
         h('div', { className: 'grid2' }, f('開始', startIn), f('結束', endIn)),
+        f('建議時間(當天空檔,前後留 30 分鐘交通;點一下帶入)', slotEl),
         f('地址', loc), f('備註', note), repeatCard, msg,
         h('div', { className: 'row' }, h('button', { className: 'primary grow', onclick: () => void save() }, '儲存'), h('a', { className: 'btn', href: `#/schedule/day/${cur ? dateOf(cur.start_at) : date}` }, '取消')),
       ),

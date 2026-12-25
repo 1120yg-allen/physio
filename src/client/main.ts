@@ -13,7 +13,8 @@ import { IdbRepo, openPhysioDb } from './idb';
 import { soapForm, type FormMode } from './soapform';
 import { soapReadonly } from './soapview';
 import { confirmBlanks, ltcDraftForm, ltcLockedCard } from './ltcform';
-import { canCorrect } from '../shared/ltc';
+import { canCorrect, GOAL_TERMS } from '../shared/ltc';
+import { addMinutes } from '../shared/route';
 import { scheduleViews, type ViewCtx } from './schedule';
 import { ltcViews } from './ltcview';
 import { resetImport, viewImport } from './importwizard';
@@ -23,6 +24,7 @@ import { wipeIfRequested } from './demo';
 import { viewTrips } from './trips';
 import { viewPhrases } from './phrases';
 import { encounterLineCard, patientLineCard, viewLibrary } from './linecard';
+import { encounterChatCard, patientChatCard } from './gchat';
 import { httpTransport, runSync, type SyncOutcome } from './sync';
 import { viewConflicts, viewToday } from './today';
 import { intakeCard, viewIntakeForm } from './intake';
@@ -357,8 +359,10 @@ async function viewPatient(id: string): Promise<void> {
   const canSelfPay = p.track !== 'ltc';
 
   const date = h('input', { type: 'date', value: todayTaipei() });
-  const start = timeInput(timeNowTaipei());
-  const end = timeInput(timeNowTaipei());
+  // 預設一次服務 60 分鐘(指引:每次約 50–60 分鐘);開始與結束相同會無法簽章
+  const nowT = timeNowTaipei();
+  const start = timeInput(nowT);
+  const end = timeInput(addMinutes(nowT, 60));
   const trackSel = h('select');
   const tracks: EncounterTrack[] = p.track === 'both' ? ['self_pay', 'ltc'] : [p.track];
   for (const t of tracks) trackSel.append(h('option', { value: t }, ETRACK_LABEL[t]));
@@ -397,10 +401,14 @@ async function viewPatient(id: string): Promise<void> {
     const { current, pct } = await goalProgressFor(repo, g);
     const t = tests.find((x) => x.id === g.test_id);
     goalLines.push(h('div', { className: 'version' },
-      h('strong', null, g.description),
-      h('div', { className: 'muted' }, `${t ? t.name : '未關聯測驗'}:基準 ${g.baseline_value ?? '–'} → 目前 ${current ?? '–'} → 目標 ${g.target_value ?? '–'}${pct === null ? '' : `(達成 ${pct}%)`}${g.deadline ? `;期限 ${g.deadline}` : ''}`)));
+      h('strong', null, g.term && GOAL_TERMS[g.term] ? `[${GOAL_TERMS[g.term]}] ${g.description}` : g.description),
+      // 沒有關聯測驗也沒有數值的目標(常見於長照活動目標)只顯示期限,不顯示一串「–」
+      t || g.baseline_value !== null || g.target_value !== null
+        ? h('div', { className: 'muted' }, `${t ? t.name : '未關聯測驗'}:基準 ${g.baseline_value ?? '–'} → 目前 ${current ?? '–'} → 目標 ${g.target_value ?? '–'}${pct === null ? '' : `(達成 ${pct}%)`}${g.deadline ? `;期限 ${g.deadline}` : ''}`)
+        : g.deadline ? h('div', { className: 'muted' }, `期限 ${g.deadline}`) : null));
   }
-  const gDesc = h('input', { placeholder: '例:TUG 降到 10 秒以內', lang: 'zh-TW' });
+  const gDesc = h('textarea', { placeholder: '例:一個月內(時限),在照顧者監督下(協助程度),使用四腳拐(方式/環境)由臥室走到廁所(活動)來回 2 趟(可測量)', lang: 'zh-TW', rows: 2 });
+  const gTerm = h('select', null, h('option', { value: '' }, '期程(選填)'), Object.entries(GOAL_TERMS).map(([k, v]) => h('option', { value: k }, v)));
   const gTest = h('select', null, h('option', { value: '' }, '關聯測驗(選填)'), tests.map((t) => h('option', { value: t.id }, t.name)));
   const gBase = h('input', { type: 'text', inputMode: 'decimal', placeholder: '基準值' });
   const gTarget = h('input', { type: 'text', inputMode: 'decimal', placeholder: '目標值' });
@@ -409,7 +417,7 @@ async function viewPatient(id: string): Promise<void> {
     msg.replaceChildren();
     try {
       const num = (v: string): number | null => (v.trim() === '' || Number.isNaN(Number(v)) ? null : Number(v));
-      await svc.createGoal({ patient_id: p.id, description: gDesc.value.trim(), baseline_value: num(gBase.value), target_value: num(gTarget.value), deadline: gDate.value || null, test_id: gTest.value || null });
+      await svc.createGoal({ patient_id: p.id, description: gDesc.value.trim(), baseline_value: num(gBase.value), target_value: num(gTarget.value), deadline: gDate.value || null, test_id: gTest.value || null, term: gTerm.value || null });
       void doSync();
       await render();
     } catch (err) {
@@ -460,6 +468,7 @@ async function viewPatient(id: string): Promise<void> {
     ),
     p.track === 'self_pay' ? null : h('div', { className: 'card' }, h('h2', null, '長照'), h('p', { className: 'muted' }, '照顧計畫、分配額度、暫停區間與中途結案(FA400)在長照設定。'), h('a', { className: 'btn', href: `#/ltc/settings/${p.id}` }, '長照設定')),
     await patientLineCard(viewCtx, p),
+    patientChatCard(viewCtx, p),
     p.track === 'ltc' && (await svc.listReceipts(p.id)).length === 0 ? null : await patientReceiptCard(viewCtx, p),
     await consentCard(viewCtx, p),
     h('div', { className: 'card' },
@@ -469,7 +478,8 @@ async function viewPatient(id: string): Promise<void> {
       h('details', null,
         h('summary', null, '＋ 新增目標'),
         field2('目標描述', gDesc),
-        field2('關聯測驗', gTest),
+        h('p', { className: 'muted' }, '指引建議目標寫出五要素:執行活動、執行方式/環境、協助程度、時限、可測量。可一次新增多個,分短期、中期、長期。'),
+        h('div', { className: 'grid2' }, field2('期程', gTerm), field2('關聯測驗', gTest)),
         h('div', { className: 'grid3' }, field2('基準值', gBase), field2('目標值', gTarget), field2('期限', gDate)),
         h('p', null, h('button', { onclick: () => void addGoal() }, '儲存目標')),
       ),
@@ -622,6 +632,7 @@ async function viewEncounter(id: string): Promise<void> {
       metaCard,
       e.track === 'self_pay' ? soapReadonly(await svc.getSoapContent(e.id), tests, exercises) : await ltcLockedCard(viewCtx, p, e, e.id === latest.id),
       await encounterLineCard(viewCtx, p, e),
+      await encounterChatCard(viewCtx, p, e),
       versionCard,
     ];
     layout(`${p.name} ${e.service_date}`, body, `#/patient/${p.id}`);

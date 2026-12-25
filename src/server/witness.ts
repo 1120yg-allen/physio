@@ -16,13 +16,19 @@ export interface WitnessRow {
 const GENESIS = '0'.repeat(64);
 // 簽章後仍會合法變動的欄位,不納入內容雜湊
 const VOLATILE = new Set(['status', 'updated_at', 'server_seq', 'submission_status']);
+/** 見證鏈上線後才新增的欄位 */
+const ADDED_LATER = new Set(['cb04', 'care_goal_ids', 'guide_targets', 'caregiver_name', 'guide_other', 'guidance_summary', 'assist_level', 'review_last', 'caution', 'family_ack']);
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 function canon(r: Record<string, unknown> | undefined): Record<string, unknown> | null {
   if (!r) return null;
   const out: Record<string, unknown> = {};
-  for (const k of Object.keys(r).sort()) if (!VOLATILE.has(k)) out[k] = r[k];
+  for (const k of Object.keys(r).sort()) {
+    if (VOLATILE.has(k)) continue;
+    if (ADDED_LATER.has(k) && r[k] === null) continue; // 後來才加的欄位:空值不計入,既有見證維持有效
+    out[k] = r[k];
+  }
   return out;
 }
 

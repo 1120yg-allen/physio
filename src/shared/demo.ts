@@ -133,4 +133,42 @@ export async function loadDemoData(svc: DataService, today: string): Promise<voi
     phone: '0900-000-003', address: '臺北市示範區範例路 8 號 1 樓',
   });
   await svc.createAppointment({ patient_id: c.id, track: 'ltc', date: today, start: '13:30', end: '14:30' });
+  // 長照紀錄需要服務人員;示範用一位治療師,讓表單可以直接選
+  if ((await svc.listLtc('ltc_staff')).length === 0) {
+    await svc.createLtc('ltc_staff', { name: `${DEMO_PREFIX}治療師`, profession: 'PT', ltc_level: 2, valid_from: '2025-01-01', valid_to: null });
+  }
+  // 長照照顧目標通常不只一個,依指引寫出五要素並分短、中、長期
+  const goalIds: string[] = [];
+  for (const [description, term, deadlineDays] of [
+    ['兩週內,在照顧者扶持腰帶下(協助程度),使用床邊扶手(方式/環境)由床移位到輪椅(活動),每天 3 次(可測量)', 'short', 14],
+    ['一個月內,在照顧者監督下,使用助行器在室內由臥室走到廁所(約 10 公尺)來回 2 趟', 'mid', 30],
+    ['三個月內,扶廁所扶手獨立如廁(含穿脫鬆緊帶褲子),一天中至少白天都能自己完成', 'long', 90],
+    ['兩週內,照顧者能正確協助每日居家運動(坐站 3 組×8 下),一週至少 5 天', 'short', 14],
+  ] as const) {
+    goalIds.push((await svc.createGoal({ patient_id: c.id, description, term, deadline: addDays(today, deadlineDays) })).id);
+  }
+  // 長照核銷設定:特約、照顧計畫、額度,讓預檢能跑
+  const staff = (await svc.listLtc('ltc_staff'))[0];
+  if ((await svc.listLtc('ltc_contracts')).length === 0) {
+    await svc.createLtc('ltc_contracts', { name: `${DEMO_PREFIX}特約`, start_date: addDays(today, -365), end_date: addDays(today, 365) });
+  }
+  await svc.createLtc('ltc_plans', { patient_id: c.id, start_date: addDays(today, -21), end_date: addDays(today, 160), status: 'active', closed_at: null, fa400_done_at: null, note: null });
+  for (const d of [addDays(today, -7), today, addDays(today, 31), addDays(today, 62)]) {
+    const m = svc.defaultQuotaMonth(d);
+    if (!(await svc.listLtc('ltc_quotas')).some((q) => q.patient_id === c.id && q.quota_month === m)) {
+      await svc.createLtc('ltc_quotas', { patient_id: c.id, quota_month: m, service_code: 'CA07', allowed_count: 4 });
+    }
+  }
+  // 上週已簽章的一次 CA07 服務(看得到「上次指導建議」與完整紀錄樣式)
+  const last = addDays(today, -7);
+  const le = await svc.createEncounter({ patient_id: c.id, track: 'ltc', service_date: last, start_time: '13:30', end_time: '14:30', service_code: 'CA07', location: 'home' });
+  await svc.saveLtcRecord(le.id, {
+    care_goal_id: null, goal_ids: [goalIds[0] as string, goalIds[3] as string], staff_id: staff?.id ?? null,
+    executed_content: '評估個案目前能力與居家環境;床↔輪椅移位訓練;坐站訓練 3 組×6 下',
+    completion: '完成 70%', feedback: '女兒表示晚上移位最吃力', quota_month: svc.defaultQuotaMonth(last),
+    guide_targets: 'patient,caregiver', caregiver_name: '女兒 張小芳', guide_other: null,
+    guidance_summary: '指導照顧者轉位技巧與安全扶持位置;建議床邊加裝扶手、調整床高;教導每日居家運動(坐站 3 組×6 下)',
+    assist_level: 'partial', review_last: '第一次服務,與案家討論最希望達成:自己上廁所、晚上移位不用兩個人', caution: '起身前先坐穩 10 秒,頭暈就停', family_ack: '女兒 張小芳',
+  });
+  await svc.signEncounter(le.id);
 }

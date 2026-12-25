@@ -43,6 +43,69 @@ export function recurringDates(startDate: string, weekdays: number[], weeks: num
   return out;
 }
 
+const dow = (d: string): number => new Date(`${d}T00:00:00Z`).getUTCDay();
+
+/**
+ * 每週/隔週固定:startDate 到 endDate(含)之間,星期幾符合 weekdays 的日期。
+ * everyWeeks=2 為隔週(以 startDate 所在的那一週為第 1 週,週一起算)。
+ */
+export function weeklyDates(startDate: string, endDate: string, weekdays: number[], everyWeeks = 1): string[] {
+  if (weekdays.length === 0 || endDate < startDate) return [];
+  const set = new Set(weekdays);
+  const step = Math.max(1, Math.floor(everyWeeks));
+  const firstMonday = weekStart(startDate);
+  const out: string[] = [];
+  for (let d = startDate; d <= endDate; d = addDays(d, 1)) {
+    const weekIdx = Math.round((Date.parse(weekStart(d)) - Date.parse(firstMonday)) / (7 * 864e5));
+    if (weekIdx % step === 0 && set.has(dow(d))) out.push(d);
+  }
+  return out;
+}
+
+/**
+ * 每月第幾個星期幾:nths 為 1–5,-1 代表當月最後一個(例:每月第 1、2 個星期三 → weekdays [3], nths [1, 2])。
+ * 只回傳 startDate 到 endDate(含)之間的日期。
+ */
+export function monthlyNthDates(startDate: string, endDate: string, weekdays: number[], nths: number[]): string[] {
+  if (weekdays.length === 0 || nths.length === 0 || endDate < startDate) return [];
+  const wset = new Set(weekdays);
+  const nset = new Set(nths);
+  const out: string[] = [];
+  for (let d = startDate; d <= endDate; d = addDays(d, 1)) {
+    if (!wset.has(dow(d))) continue;
+    const day = Number(d.slice(8, 10));
+    const nth = Math.ceil(day / 7);
+    const isLast = addDays(d, 7).slice(0, 7) !== d.slice(0, 7);
+    if (nset.has(nth) || (isLast && nset.has(-1))) out.push(d);
+  }
+  return out;
+}
+
+/** 月曆格子:該月的日期,週一開始;前後補 null 到整週 */
+export function monthGrid(month: string): (string | null)[] {
+  const first = `${month}-01`;
+  const lead = (dow(first) + 6) % 7;
+  const cells: (string | null)[] = Array.from({ length: lead }, () => null);
+  for (let d = first; d.slice(0, 7) === month; d = addDays(d, 1)) cells.push(d);
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
+/** 'YYYY-MM' 加減月 */
+export function addMonths(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+}
+
+/** 幾個月後的同一天;該月沒有這天就用月底(1/31 + 1 個月 → 2/28) */
+export function sameDayMonthsLater(date: string, n: number): string {
+  const month = addMonths(date.slice(0, 7), n);
+  const last = monthGrid(month).filter((x): x is string => x !== null).pop()!;
+  const want = `${month}-${date.slice(8, 10)}`;
+  return want > last ? last : want;
+}
+
 /** ISO 時間 → 台北日期 YYYY-MM-DD */
 export function dateOf(iso: string): string {
   return toTaipeiIso(new Date(Date.parse(iso))).slice(0, 10);

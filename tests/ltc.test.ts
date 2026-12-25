@@ -15,7 +15,7 @@ const enc = (id: string, over: Partial<Encounter> = {}): Encounter => ({
   status: 'signed', signed_at: T, version: 1, supersedes_id: null, no_show: null, no_show_photo: null, gps: null, created_at: `2026-10-10T10:0${id.slice(-1)}:00.000+08:00`, updated_at: T, ...over,
 });
 const rec = (encId: string, over: Partial<LtcRecord> = {}): LtcRecord => ({
-  id: `r-${encId}`, encounter_id: encId, care_goal_id: 'g1', staff_id: 's1', executed_content: '平衡訓練', completion: '完成 80%', feedback: null, quota_month: '2026-11',
+  id: `r-${encId}`, encounter_id: encId, care_goal_id: 'g1', staff_id: 's1', executed_content: '平衡訓練', guidance_summary: '指導照顧者', completion: '完成 80%', feedback: null, quota_month: '2026-11',
   submission_status: 0, cb04: null, created_at: T, updated_at: T, ...over,
 });
 const item = (id: string, e: Partial<Encounter> = {}, r: Partial<LtcRecord> | null = {}): LtcItem => ({ encounter: enc(id, e), record: r === null ? null : rec(id, r) });
@@ -164,7 +164,7 @@ describe('預檢 9–11:申報時序、6 個月死線、必填欄位', () => {
   it('11:缺必填欄位(照顧目標、執行內容、完成度、申報年月、人員、代碼、整筆長照紀錄)', () => {
     const miss = (r: Partial<LtcRecord>) => run({ candidates: [item('e1', {}, r)] }).find((i) => i.check === 11)?.message ?? '';
     expect(miss({ care_goal_id: null })).toContain('照顧目標');
-    expect(miss({ executed_content: ' ' })).toContain('本次目標執行內容');
+    expect(miss({ executed_content: ' ', guidance_summary: '指導照顧者' })).toContain('本次目標執行內容');
     expect(miss({ completion: null })).toContain('完成度');
     expect(miss({ staff_id: null })).toContain('服務人員');
     expect(run({ candidates: [item('e1', {}, null)] }).find((i) => i.check === 11)!.message).toContain('長照申報紀錄');
@@ -251,7 +251,7 @@ describe('QD110 整理(3.6):自費紀錄自動排除', () => {
     expect(rows[0]).toMatchObject({ service_code: 'CA07', unit_amount: 1500, quota_month: '2026-11', national_id: '' });
   });
   it('草稿格式 CSV:首行聲明非官方、欄位值含逗號/引號時正確跳脫', () => {
-    const csv = qd110DraftCsv(qd110Rows([item('e1', {}, { executed_content: '平衡,"站立"訓練' })], [patient]));
+    const csv = qd110DraftCsv(qd110Rows([item('e1', {}, { executed_content: '平衡,"站立"訓練', guidance_summary: '指導照顧者' })], [patient]));
     expect(csv.split('\n')[0]).toContain('非官方 QD110');
     expect(csv).toContain('"平衡,""站立""訓練"');
     expect(csv.split('\n')).toHaveLength(3);
